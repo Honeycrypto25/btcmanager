@@ -88,7 +88,9 @@ export async function getHousePriceSeries(region: string): Promise<{ points: Hpi
         const json = JSON.parse(raw) as { result?: { items?: Record<string, unknown>[]; primaryTopic?: Record<string, unknown> } };
         // The Linked Data API wraps typed literals as { _value, _datatype } — unwrap those.
         const val = (v: unknown): unknown => (v && typeof v === "object" && "_value" in v ? (v as { _value: unknown })._value : v);
-        const items = json.result?.items ?? (json.result?.primaryTopic ? [json.result.primaryTopic] : []);
+        // The list view returns each month as a plain URI string ("…/region/eastbourne/month/2026-09"); wrap those.
+        const rawItems: unknown[] = json.result?.items ?? (json.result?.primaryTopic ? [json.result.primaryTopic] : []);
+        const items: Record<string, unknown>[] = rawItems.map((it) => (typeof it === "string" ? { _about: it } : (it as Record<string, unknown>)));
 
         // Property names can carry a prefix ("ukhpi:averagePrice"), so match on the suffix.
         const pick = (obj: Record<string, unknown>, suffix: string): unknown => {
