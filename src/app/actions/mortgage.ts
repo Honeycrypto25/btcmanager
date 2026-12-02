@@ -84,12 +84,19 @@ export async function getHousePriceSeries(region: string): Promise<{ points: Hpi
         const url = `https://landregistry.data.gov.uk/data/ukhpi/region/${region}.json?_pageSize=72&_sort=-refMonth`;
         const res = await fetch(url, { next: { revalidate: 86400 } });
         if (!res.ok) return { points: [], error: `Land Registry a răspuns ${res.status}.` };
-        const json = (await res.json()) as { result?: { items?: Record<string, unknown>[] } };
-        const points = (json.result?.items ?? [])
-            .map((it) => ({ month: String(it.refMonth ?? "").slice(0, 7), averagePrice: Number(it.averagePrice) }))
+        const raw = await res.text();
+        const json = JSON.parse(raw) as { result?: { items?: Record<string, unknown>[]; primaryTopic?: Record<string, unknown> } };
+        // The Linked Data API wraps typed literals as { _value, _datatype } — unwrap those.
+        const val = (v: unknown): unknown => (v && typeof v === "object" && "_value" in v ? (v as { _value: unknown })._value : v);
+        const items = json.result?.items ?? (json.result?.primaryTopic ? [json.result.primaryTopic] : []);
+        const points = items
+            .map((it) => ({ month: String(val(it.refMonth) ?? "").slice(0, 7), averagePrice: Number(val(it.averagePrice)) }))
             .filter((p) => /^\d{4}-\d{2}$/.test(p.month) && Number.isFinite(p.averagePrice) && p.averagePrice > 0)
             .sort((a, b) => a.month.localeCompare(b.month));
-        if (points.length === 0) return { points: [], error: "Nu am găsit date pentru regiunea aleasă." };
+        if (points.length === 0) {
+            // Surface what the API actually returned so the parser can be fixed from the message.
+            return { points: [], error: `Format neașteptat de la Land Registry (${items.length} înregistrări). Început răspuns: ${raw.slice(0, 300)}` };
+        }
         return { points, error: null };
     } catch (e) {
         return { points: [], error: e instanceof Error ? e.message : "Nu am putut încărca prețurile." };
