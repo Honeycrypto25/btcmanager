@@ -39,7 +39,8 @@ import {
     FileSignature,
     FolderOpen,
     ShieldCheck,
-    Activity
+    Activity,
+    Home
 } from 'lucide-react';
 import { cn } from '@/components/ui/core';
 import { signOut, useSession } from 'next-auth/react';
@@ -173,6 +174,13 @@ const navEntries: NavEntry[] = [
         sectionKey: 'documents',
         items: [
             { name: 'Documente personale', href: '/personal-documents', icon: FolderOpen },
+        ],
+    },
+    {
+        // No sectionKey: SA302s / personal income — admin-only, never shareable with a viewer.
+        section: 'Ipotecă',
+        items: [
+            { name: 'Calculator ipotecă', href: '/mortgage', icon: Home },
         ],
     },
     { name: 'Tasks', href: '/tasks', icon: ListChecks },

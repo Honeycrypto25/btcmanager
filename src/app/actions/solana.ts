@@ -271,6 +271,37 @@ export async function retryPendingSolanaSweep(): Promise<{ action: "none" | "sen
     return { action: "none" };
 }
 
+/** State of a failed "lend" sweep awaiting retry — drives the retry button on the stats page. */
+export async function getSolanaSweepRetryState(): Promise<{ pending: boolean; lastError: string | null; lastAt: string | null }> {
+    const userId = await requireUserId();
+    const s = await db.solanaSettings.findUnique({ where: { userId } });
+    const pending = !!s && s.sweepEnabled && s.sweepTarget === "lend" && s.sweepRetryPending;
+    return { pending, lastError: pending ? (s?.lastSweepError ?? null) : null, lastAt: s?.lastSweepAt ? s.lastSweepAt.toISOString() : null };
+}
+
+/**
+ * Manual "Reîncearcă acum" for a failed "lend" sweep: same as retryPendingSolanaSweep but without the 6-hour
+ * throttle, since the person pressed it on purpose. Still only runs while a retry is actually pending, and the
+ * claim below is atomic so a double click can never send it twice.
+ */
+export async function retrySolanaSweepNow(): Promise<{ action: "none" | "sent" | "error"; message: string }> {
+    await requireAdmin();
+    const userId = await requireUserId();
+    const claimed = await db.solanaSettings.updateMany({
+        where: { userId, sweepEnabled: true, sweepTarget: "lend", sweepRetryPending: true },
+        data: { sweepRetryPending: false },
+    });
+    if (claimed.count === 0) return { action: "none", message: "Nu există nicio retragere eșuată în așteptare." };
+
+    // The sweep itself sets sweepRetryPending back to true on failure, so a failed attempt stays retryable.
+    const result = await runSolanaSweepForUser(userId, false, { retry: true });
+    revalidatePath("/solana");
+    revalidatePath("/solana/stats");
+    if (result.action === "sent") return { action: "sent", message: `Depus în împrumut: ${result.amountSol} SOL.` };
+    if (result.action === "error") return { action: "error", message: result.reason ?? "Eroare necunoscută." };
+    return { action: "none", message: result.reason ?? "Nimic de trimis acum." };
+}
+
 export async function listSolanaSweeps() {
     const userId = await requireUserId();
     return db.solanaSweep.findMany({ where: { userId }, orderBy: { createdAt: "desc" } });

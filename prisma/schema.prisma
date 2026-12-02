@@ -80,6 +80,10 @@ model User {
   invoiceClients   InvoiceClient[]
   invoices         Invoice[]
 
+  // --- Mortgage affordability (admin-only, /mortgage) ---
+  mortgageIncomeRecords MortgageIncomeRecord[]
+  mortgageSettings      MortgageSettings?
+
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 }
@@ -2119,4 +2123,57 @@ model PriceCorrection {
   detectedAt DateTime @default(now())
 
   @@index([symbol, detectedAt])
+}
+
+
+// ---------------------------------------------------------------------------
+// Mortgage affordability (/mortgage) — admin-only, never part of SECTION_KEYS,
+// so no viewer can ever be granted it. One row per person per UK tax year,
+// built from an uploaded SA302 / Tax Year Overview (figures auto-extracted
+// from the PDF, then confirmed/edited by hand) or entered manually.
+// ---------------------------------------------------------------------------
+model MortgageIncomeRecord {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  person  String // free text — "Sergiu", "Soția", ...
+  taxYear String // "2024-25"
+  docType String @default("SA302") // SA302 | TAX_YEAR_OVERVIEW | TAX_RETURN | MANUAL
+
+  selfEmploymentProfit Decimal? @db.Decimal(12, 2) // net profit from self-employment
+  employmentIncome     Decimal? @db.Decimal(12, 2) // PAYE pay, if any
+  totalIncome          Decimal? @db.Decimal(12, 2) // "Total income received"
+  taxDue               Decimal? @db.Decimal(12, 2) // total Income Tax + NIC due
+
+  // Private R2 object (users/{userId}/mortgage/{id}.pdf); null for manual rows.
+  objectKey        String?
+  originalFileName String?
+  originalMimeType String?
+  fileSize         Int?
+
+  autoParsed Boolean @default(false) // true while figures are still exactly what the parser extracted
+  confirmed  Boolean @default(false) // user reviewed the figures
+  notes      String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([userId, person, taxYear])
+}
+
+model MortgageSettings {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  monthlyCommitments Decimal @default(0) @db.Decimal(10, 2) // loans, car finance, card minimums
+  dependants         Int     @default(1)
+  deposit            Decimal @default(0) @db.Decimal(12, 2)
+  termYears          Int     @default(25)
+  interestRate       Decimal @default(4.5) @db.Decimal(5, 2) // % p.a., for the repayment estimate
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 }

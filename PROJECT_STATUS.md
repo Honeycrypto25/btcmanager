@@ -116,6 +116,20 @@ and a document vault with expiry reminders.
     upload a version, edit, delete) require admin, same pattern as every
     other module.
 
+- **Ipotecă** (`/mortgage`) — admin-only mortgage affordability estimate
+  for two self-employed (sole trader) applicants. Upload SA302 / Tax Year
+  Overview PDFs per person; figures (self-employment profit, PAYE pay,
+  total income, tax due, tax year) are auto-extracted with unpdf
+  (`src/lib/mortgage/sa302-parse.ts`) and shown as "de verificat" until
+  edited/confirmed. Calculation (`src/lib/mortgage/affordability.ts`, pure)
+  shows latest year / 2-year avg / 3-year avg / prudent (min of latest and
+  2-year avg) × 4, 4.5, 5, 5.5, minus annualised monthly commitments, plus
+  LTV and repayment estimate. Deliberately NOT in `SECTION_KEYS`: page,
+  actions (reads included) and API routes all require admin. PDFs kept as
+  private R2 objects (`users/{userId}/mortgage/{id}.pdf`, 5-min signed
+  URLs), optional per upload. Models: `MortgageIncomeRecord`,
+  `MortgageSettings`.
+
 - **Solana** (`/solana`) — self-custody automated DCA bot. Buys a
   configured USD amount of SOL every `intervalHours` (via Jupiter Swap
   API) from a dedicated wallet, then immediately places a Jupiter Trigger

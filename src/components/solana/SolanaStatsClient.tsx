@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { FuelBars } from "./FuelBars";
 import {
@@ -25,7 +25,7 @@ import { fmtLotDate, fmtLotDays, lotTiming } from "@/lib/lot-timing";
 import { ProfitHeatmap, type HeatLot } from "@/components/ui/ProfitHeatmap";
 import type { SolanaLimitBuyDTO } from "./SolanaLimitBuyCard";
 import { formatUsd, formatUsdFee, statusMeta, PENDING_STATUSES, FINAL_STATUSES, type LotDTO, type SweepDTO } from "./shared";
-import { reconcileSolanaOrdersNow } from "@/app/actions/solana";
+import { reconcileSolanaOrdersNow, getSolanaSweepRetryState, retrySolanaSweepNow } from "@/app/actions/solana";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { LotStatusFilter, useLotStatusFilter } from "@/components/ui/LotStatusFilter";
 import { MonthlyOrdersChart } from "@/components/ui/MonthlyOrdersChart";
@@ -738,7 +738,67 @@ export function SolanaStatsClient({
                 </p>
                 <SweepsTable sweeps={sweepsShown} />
             </Card>
+
+            {isAdmin && <SweepRetryCard />}
         </div>
+    );
+}
+
+/** Shown only while a failed "lend" sweep is waiting for a retry — lets the admin retry it right now, with the amount the sweep computes itself. */
+function SweepRetryCard() {
+    const [state, setState] = useState<{ pending: boolean; lastError: string | null; lastAt: string | null } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        getSolanaSweepRetryState()
+            .then((s) => {
+                if (!cancelled) setState(s);
+            })
+            .catch(() => undefined);
+        return () => {
+            cancelled = true;
+        };
+    }, []);
+
+    async function handleRetry() {
+        setBusy(true);
+        setMessage(null);
+        try {
+            const r = await retrySolanaSweepNow();
+            setMessage({ ok: r.action === "sent", text: r.message });
+            if (r.action === "sent") {
+                setState((s) => (s ? { ...s, pending: false } : s));
+                setTimeout(() => window.location.reload(), 1500);
+            } else {
+                setState(await getSolanaSweepRetryState());
+            }
+        } catch (e) {
+            setMessage({ ok: false, text: e instanceof Error ? e.message : "Reîncercarea a eșuat." });
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    if (!state?.pending && !message) return null;
+    return (
+        <Card className="space-y-3 border-amber-400/30">
+            <h2 className="text-sm font-medium text-foreground">Retragere lunară eșuată — reîncearcă</h2>
+            {state?.pending && (
+                <p className="text-xs text-amber-200">
+                    Ultima depunere în împrumut a eșuat{state.lastAt ? ` (${format(new Date(state.lastAt), "d MMM, HH:mm")})` : ""}
+                    {state.lastError ? `: ${state.lastError}` : "."} Se reîncearcă automat la deschiderea paginii Solana (cel mult o dată la 6 ore); aici o poți relua imediat.
+                </p>
+            )}
+            {message && <p className={cn("text-xs", message.ok ? "text-emerald-300" : "text-red-300")}>{message.text}</p>}
+            {state?.pending && (
+                <Button variant="outline" size="sm" onClick={handleRetry} disabled={busy}>
+                    <RefreshCw className={cn("mr-1.5 h-3.5 w-3.5", busy && "animate-spin")} />
+                    {busy ? "Se trimite..." : "Reîncearcă acum"}
+                </Button>
+            )}
+        </Card>
     );
 }
 

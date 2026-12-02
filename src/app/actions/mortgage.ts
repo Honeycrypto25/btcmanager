@@ -1,0 +1,180 @@
+"use server";
+
+import { getServerSession } from "next-auth";
+import { revalidatePath } from "@/lib/page-cache"; // also expires the page cache
+import { authOptions } from "@/lib/auth";
+import { requireAdmin } from "@/lib/permissions";
+import { db } from "@/lib/db";
+import { deleteMortgageDocumentObject } from "@/lib/r2/mortgage";
+
+/**
+ * Mortgage affordability module (/mortgage). Admin-only for reads AND
+ * writes — unlike other modules, a viewer can't even list these rows,
+ * since SA302s are full personal income records.
+ */
+async function requireAdminUserId(): Promise<string> {
+    await requireAdmin();
+    const session = await getServerSession(authOptions);
+    const userId = (session?.user as any)?.id as string | undefined;
+    if (!userId) throw new Error("Unauthorized");
+    return userId;
+}
+
+export interface MortgageRecordRow {
+    id: string;
+    person: string;
+    taxYear: string;
+    docType: string;
+    selfEmploymentProfit: number | null;
+    employmentIncome: number | null;
+    totalIncome: number | null;
+    taxDue: number | null;
+    hasFile: boolean;
+    originalFileName: string | null;
+    autoParsed: boolean;
+    confirmed: boolean;
+    notes: string | null;
+    createdAt: string;
+}
+
+export interface MortgageSettingsRow {
+    monthlyCommitments: number;
+    dependants: number;
+    deposit: number;
+    termYears: number;
+    interestRate: number;
+}
+
+const num = (d: any): number | null => (d === null || d === undefined ? null : Number(d));
+
+function toRow(r: any): MortgageRecordRow {
+    return {
+        id: r.id,
+        person: r.person,
+        taxYear: r.taxYear,
+        docType: r.docType,
+        selfEmploymentProfit: num(r.selfEmploymentProfit),
+        employmentIncome: num(r.employmentIncome),
+        totalIncome: num(r.totalIncome),
+        taxDue: num(r.taxDue),
+        hasFile: !!r.objectKey,
+        originalFileName: r.originalFileName,
+        autoParsed: r.autoParsed,
+        confirmed: r.confirmed,
+        notes: r.notes,
+        createdAt: r.createdAt.toISOString(),
+    };
+}
+
+export async function listMortgageRecords(): Promise<MortgageRecordRow[]> {
+    const userId = await requireAdminUserId();
+    const rows = await db.mortgageIncomeRecord.findMany({
+        where: { userId },
+        orderBy: [{ person: "asc" }, { taxYear: "desc" }, { createdAt: "asc" }],
+    });
+    return rows.map(toRow);
+}
+
+export async function getMortgageSettings(): Promise<MortgageSettingsRow> {
+    const userId = await requireAdminUserId();
+    const s = await db.mortgageSettings.findUnique({ where: { userId } });
+    return {
+        monthlyCommitments: s ? Number(s.monthlyCommitments) : 0,
+        dependants: s ? s.dependants : 1,
+        deposit: s ? Number(s.deposit) : 0,
+        termYears: s ? s.termYears : 25,
+        interestRate: s ? Number(s.interestRate) : 4.5,
+    };
+}
+
+export async function saveMortgageSettings(input: MortgageSettingsRow): Promise<MortgageSettingsRow> {
+    const userId = await requireAdminUserId();
+    const data = {
+        monthlyCommitments: Math.max(0, Number(input.monthlyCommitments) || 0),
+        dependants: Math.max(0, Math.round(Number(input.dependants) || 0)),
+        deposit: Math.max(0, Number(input.deposit) || 0),
+        termYears: Math.min(40, Math.max(5, Math.round(Number(input.termYears) || 25))),
+        interestRate: Math.min(20, Math.max(0, Number(input.interestRate) || 0)),
+    };
+    await db.mortgageSettings.upsert({ where: { userId }, create: { userId, ...data }, update: data });
+    revalidatePath("/mortgage");
+    return data;
+}
+
+export interface MortgageRecordInput {
+    person: string;
+    taxYear: string;
+    selfEmploymentProfit: number | null;
+    employmentIncome: number | null;
+    totalIncome: number | null;
+    taxDue: number | null;
+    notes?: string | null;
+}
+
+function cleanTaxYear(v: string): string {
+    const m = v.trim().match(/^(20\d{2})\s*[-/]\s*(\d{2})$/);
+    if (!m || (Number(m[1]) + 1) % 100 !== Number(m[2])) {
+        throw new Error("Anul fiscal trebuie să fie de forma 2024-25.");
+    }
+    return `${m[1]}-${m[2]}`;
+}
+
+const cleanAmount = (v: number | null) => (v === null || v === undefined || Number.isNaN(Number(v)) ? null : Number(v));
+
+export async function createManualMortgageRecord(input: MortgageRecordInput): Promise<MortgageRecordRow> {
+    const userId = await requireAdminUserId();
+    if (!input.person.trim()) throw new Error("Persoana este obligatorie.");
+    const r = await db.mortgageIncomeRecord.create({
+        data: {
+            userId,
+            person: input.person.trim(),
+            taxYear: cleanTaxYear(input.taxYear),
+            docType: "MANUAL",
+            selfEmploymentProfit: cleanAmount(input.selfEmploymentProfit),
+            employmentIncome: cleanAmount(input.employmentIncome),
+            totalIncome: cleanAmount(input.totalIncome),
+            taxDue: cleanAmount(input.taxDue),
+            notes: input.notes || null,
+            confirmed: true,
+        },
+    });
+    revalidatePath("/mortgage");
+    return toRow(r);
+}
+
+/** Edit = the user has looked at the figures, so it also marks the row confirmed. */
+export async function updateMortgageRecord(id: string, input: MortgageRecordInput): Promise<MortgageRecordRow> {
+    const userId = await requireAdminUserId();
+    const existing = await db.mortgageIncomeRecord.findUnique({ where: { id } });
+    if (!existing || existing.userId !== userId) throw new Error("Not found");
+    const r = await db.mortgageIncomeRecord.update({
+        where: { id },
+        data: {
+            person: input.person.trim() || existing.person,
+            taxYear: cleanTaxYear(input.taxYear),
+            selfEmploymentProfit: cleanAmount(input.selfEmploymentProfit),
+            employmentIncome: cleanAmount(input.employmentIncome),
+            totalIncome: cleanAmount(input.totalIncome),
+            taxDue: cleanAmount(input.taxDue),
+            notes: input.notes ?? existing.notes,
+            confirmed: true,
+        },
+    });
+    revalidatePath("/mortgage");
+    return toRow(r);
+}
+
+export async function deleteMortgageRecord(id: string): Promise<void> {
+    const userId = await requireAdminUserId();
+    const existing = await db.mortgageIncomeRecord.findUnique({ where: { id } });
+    if (!existing || existing.userId !== userId) throw new Error("Not found");
+    if (existing.objectKey) {
+        try {
+            await deleteMortgageDocumentObject(existing.objectKey);
+        } catch (err) {
+            console.error("Failed to delete mortgage R2 object", err);
+        }
+    }
+    await db.mortgageIncomeRecord.delete({ where: { id } });
+    revalidatePath("/mortgage");
+}
