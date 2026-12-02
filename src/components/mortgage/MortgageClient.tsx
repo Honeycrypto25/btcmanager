@@ -14,6 +14,7 @@ import {
     type MortgageRecordInput,
 } from "@/app/actions/mortgage";
 import { computeAffordability, METHOD_LABELS, MULTIPLES } from "@/lib/mortgage/affordability";
+import { HousePriceChart } from "./HousePriceChart";
 
 const inputClass = "w-full bg-white/[0.04] border border-border rounded-xl p-2.5 text-foreground text-sm focus:outline-none focus:border-primary transition-colors";
 const DEFAULT_PERSONS = ["Sergiu", "Soția"];
@@ -482,6 +483,8 @@ export function MortgageClient({
                     </Button>
                 )}
             </Card>
+
+            <HousePriceChart targetPrice={house} />
 
             {/* Scenario matrix */}
             {result.rows.length > 0 && (

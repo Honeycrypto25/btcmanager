@@ -6,6 +6,7 @@ import { authOptions } from "@/lib/auth";
 import { requireAdmin } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { deleteMortgageDocumentObject } from "@/lib/r2/mortgage";
+import { HPI_REGIONS } from "@/lib/mortgage/hpi-regions";
 
 /**
  * Mortgage affordability module (/mortgage). Admin-only for reads AND
@@ -64,6 +65,35 @@ function toRow(r: any): MortgageRecordRow {
         notes: r.notes,
         createdAt: r.createdAt.toISOString(),
     };
+}
+
+export interface HpiPoint {
+    month: string; // "2026-09"
+    averagePrice: number;
+}
+
+/**
+ * Monthly average sold price from the official UK House Price Index (HM Land Registry open data, no key needed).
+ * Last 6 years, newest data is provisional. Cached a day. Returns an error string instead of throwing so the
+ * page can show a message.
+ */
+export async function getHousePriceSeries(region: string): Promise<{ points: HpiPoint[]; error: string | null }> {
+    await requireAdminUserId();
+    if (!HPI_REGIONS.some((r) => r.slug === region)) return { points: [], error: "Regiune necunoscută." };
+    try {
+        const url = `https://landregistry.data.gov.uk/data/ukhpi/region/${region}.json?_pageSize=72&_sort=-refMonth`;
+        const res = await fetch(url, { next: { revalidate: 86400 } });
+        if (!res.ok) return { points: [], error: `Land Registry a răspuns ${res.status}.` };
+        const json = (await res.json()) as { result?: { items?: Record<string, unknown>[] } };
+        const points = (json.result?.items ?? [])
+            .map((it) => ({ month: String(it.refMonth ?? "").slice(0, 7), averagePrice: Number(it.averagePrice) }))
+            .filter((p) => /^\d{4}-\d{2}$/.test(p.month) && Number.isFinite(p.averagePrice) && p.averagePrice > 0)
+            .sort((a, b) => a.month.localeCompare(b.month));
+        if (points.length === 0) return { points: [], error: "Nu am găsit date pentru regiunea aleasă." };
+        return { points, error: null };
+    } catch (e) {
+        return { points: [], error: e instanceof Error ? e.message : "Nu am putut încărca prețurile." };
+    }
 }
 
 export async function listMortgageRecords(): Promise<MortgageRecordRow[]> {
