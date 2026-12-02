@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState, useTransition } from "react";
+import React, { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Card, Button, cn } from "@/components/ui/core";
 import { Home, Upload, Trash2, Pencil, Check, X, FileText, AlertTriangle, Plus, ExternalLink } from "lucide-react";
 import {
@@ -80,18 +80,47 @@ export function MortgageClient({
     const [isPending, startTransition] = useTransition();
     const fileRef = useRef<HTMLInputElement>(null);
 
-    const persons = useMemo(() => [...new Set([...DEFAULT_PERSONS, ...records.map((r) => r.person)])], [records]);
+    const [includeEstimates, setIncludeEstimates] = useState(true);
 
-    // Only rows with a real tax year count towards the calculation.
+    // Target house value — only used to show the loan as a % of the property, so it lives in this browser
+    // (localStorage), not in the database.
+    const [housePrice, setHousePrice] = useState("");
+    useEffect(() => {
+        let saved = "";
+        try {
+            saved = localStorage.getItem("mortgage-house-price") ?? "";
+        } catch {
+            /* storage unavailable */
+        }
+        if (saved) void Promise.resolve().then(() => setHousePrice(saved));
+    }, []);
+    function changeHousePrice(v: string) {
+        setHousePrice(v);
+        try {
+            localStorage.setItem("mortgage-house-price", v);
+        } catch {
+            /* storage unavailable */
+        }
+    }
+    const house = Number(housePrice) > 0 ? Number(housePrice) : 0;
+    const pctOfHouse = (loan: number) => (house > 0 ? Math.round((loan / house) * 1000) / 10 : null);
+
+    const persons = useMemo(() => [...new Set([...DEFAULT_PERSONS, ...records.map((r) => r.person)])], [records]);
+    const mainRecords = useMemo(() => records.filter((r) => r.docType !== "ESTIMATE"), [records]);
+    const estimateRecords = useMemo(() => records.filter((r) => r.docType === "ESTIMATE"), [records]);
+
+    // Only rows with a real tax year count towards the calculation. Estimates (tax years not filed yet) are
+    // included only while the toggle is on; `filedResult` is always the figures from real documents alone.
+    const toInput = (rows: MortgageRecordRow[]) =>
+        rows
+            .filter((r) => r.taxYear !== "necunoscut")
+            .map((r) => ({ person: r.person, taxYear: r.taxYear, selfEmploymentProfit: r.selfEmploymentProfit, employmentIncome: r.employmentIncome }));
+    const filedResult = useMemo(() => computeAffordability(toInput(mainRecords), settings), [mainRecords, settings]);
+    const withEstimates = includeEstimates && estimateRecords.length > 0;
     const result = useMemo(
-        () =>
-            computeAffordability(
-                records
-                    .filter((r) => r.taxYear !== "necunoscut")
-                    .map((r) => ({ person: r.person, taxYear: r.taxYear, selfEmploymentProfit: r.selfEmploymentProfit, employmentIncome: r.employmentIncome })),
-                settings
-            ),
-        [records, settings]
+        // Real documents go first, so if a year has both, the filed figures win over the estimate.
+        () => (withEstimates ? computeAffordability(toInput([...mainRecords, ...estimateRecords]), settings) : filedResult),
+        [mainRecords, estimateRecords, settings, withEstimates, filedResult]
     );
 
     async function refresh() {
@@ -135,12 +164,18 @@ export function MortgageClient({
         setEdit(toEdit(undefined, uploadPerson));
     }
 
+    function startNewEstimate() {
+        setEditingId("new-est");
+        setEdit(toEdit(undefined, uploadPerson));
+    }
+
     function saveEdit() {
         const id = editingId;
         if (!id) return;
         startTransition(async () => {
             try {
                 if (id === "new") await createManualMortgageRecord(fromEdit(edit));
+                else if (id === "new-est") await createManualMortgageRecord({ ...fromEdit(edit), docType: "ESTIMATE" });
                 else await updateMortgageRecord(id, fromEdit(edit));
                 await refresh();
                 setEditingId(null);
@@ -229,7 +264,10 @@ export function MortgageClient({
                 {result.headline ? (
                     <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
                         <div>
-                            <p className="text-xs uppercase tracking-wide text-muted mb-1">Interval realist (venit prudent × 4–4,5)</p>
+                            <p className="text-xs uppercase tracking-wide text-muted mb-1">
+                                Interval realist (venit prudent × 4–4,5)
+                                {withEstimates && <span className="ml-2 normal-case text-amber-200">· include previziuni nedepuse</span>}
+                            </p>
                             <p className="font-display text-3xl sm:text-4xl text-foreground">
                                 {gbp(result.headline.low.loan)} – {gbp(result.headline.high.loan)}
                             </p>
@@ -238,6 +276,13 @@ export function MortgageClient({
                                 {settings.deposit > 0 && <> · cu avansul de {gbp(settings.deposit)}: proprietate de {gbp(result.headline.low.propertyPrice)} – {gbp(result.headline.high.propertyPrice)}</>}
                             </p>
                         </div>
+                        {house > 0 && (
+                            <div className="text-sm text-muted sm:text-right">
+                                Casă de {gbp(house)}: împrumutul acoperă
+                                <div className="text-foreground text-lg">{pctOfHouse(result.headline.low.loan)}% – {pctOfHouse(result.headline.high.loan)}%</div>
+                                <div className="text-xs">avans necesar {gbp(Math.max(0, house - result.headline.high.loan))} – {gbp(Math.max(0, house - result.headline.low.loan))}</div>
+                            </div>
+                        )}
                         <div className="text-sm text-muted sm:text-right">
                             Rată lunară estimată ({settings.interestRate}%, {settings.termYears} ani):
                             <div className="text-foreground text-lg">{gbp(result.headline.low.monthlyPayment)} – {gbp(result.headline.high.monthlyPayment)}</div>
@@ -290,8 +335,8 @@ export function MortgageClient({
                 {editingId === "new" && <div className="mt-4 p-3 rounded-xl border border-primary/30">{editRow}</div>}
 
                 <div className="mt-4 space-y-2">
-                    {records.length === 0 && editingId !== "new" && <p className="text-faint italic text-sm">Niciun document încă.</p>}
-                    {records.map((r) =>
+                    {mainRecords.length === 0 && editingId !== "new" && <p className="text-faint italic text-sm">Niciun document încă.</p>}
+                    {mainRecords.map((r) =>
                         editingId === r.id ? (
                             <div key={r.id} className="p-3 rounded-xl border border-primary/30">{editRow}</div>
                         ) : (
@@ -319,6 +364,53 @@ export function MortgageClient({
                         )
                     )}
                 </div>
+            </Card>
+
+            {/* Estimates for tax years not filed yet */}
+            <Card className="p-5 sm:p-6 border-amber-400/20">
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-1">
+                    <h2 className="text-lg font-medium text-foreground">Previziune — ani fiscali nedepuși încă</h2>
+                    <Button variant="outline" onClick={startNewEstimate}><Plus className="w-4 h-4" /> Adaugă previziune</Button>
+                </div>
+                <p className="text-xs text-faint mb-3">
+                    Trece sumele estimate (profit self-employment și salariu PAYE) pentru tine și soție, pe anul fiscal curent sau cel încheiat dar nedepus. Nu sunt documente reale: băncile cer SA302 depuse, deci e doar o idee despre cum ar ieși.
+                </p>
+                {estimateRecords.length > 0 && (
+                    <label className="flex items-center gap-2 text-sm text-muted mb-3">
+                        <input type="checkbox" checked={includeEstimates} onChange={(e) => setIncludeEstimates(e.target.checked)} />
+                        Include previziunile în calcul
+                    </label>
+                )}
+                {editingId === "new-est" && <div className="mb-3 p-3 rounded-xl border border-primary/30">{editRow}</div>}
+                <div className="space-y-2">
+                    {estimateRecords.length === 0 && editingId !== "new-est" && <p className="text-faint italic text-sm">Nicio previziune încă.</p>}
+                    {estimateRecords.map((r) =>
+                        editingId === r.id ? (
+                            <div key={r.id} className="p-3 rounded-xl border border-primary/30">{editRow}</div>
+                        ) : (
+                            <div key={r.id} className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4 p-3 rounded-xl border border-border bg-white/[0.02]">
+                                <div className="sm:w-56 text-sm text-foreground">
+                                    {r.person} · {r.taxYear}
+                                    <span className="ml-2 text-[11px] px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-200">previziune</span>
+                                </div>
+                                <div className="grid grid-cols-2 gap-x-4 flex-1 text-sm">
+                                    <div><span className="text-faint text-xs block">Profit</span>{gbp(r.selfEmploymentProfit)}</div>
+                                    <div><span className="text-faint text-xs block">PAYE</span>{gbp(r.employmentIncome)}</div>
+                                </div>
+                                <div className="flex items-center gap-1">
+                                    <Button size="icon" variant="ghost" onClick={() => startEdit(r)} title="Editează"><Pencil className="w-4 h-4" /></Button>
+                                    <Button size="icon" variant="ghost" onClick={() => remove(r)} title="Șterge"><Trash2 className="w-4 h-4" /></Button>
+                                </div>
+                            </div>
+                        )
+                    )}
+                </div>
+                {withEstimates && filedResult.headline && result.headline && (
+                    <p className="text-sm text-muted mt-3">
+                        Doar cu declarații depuse: {gbp(filedResult.headline.low.loan)} – {gbp(filedResult.headline.high.loan)} · cu previziuni:{" "}
+                        <span className="text-foreground">{gbp(result.headline.low.loan)} – {gbp(result.headline.high.loan)}</span>
+                    </p>
+                )}
             </Card>
 
             {/* Per-person income */}
@@ -357,7 +449,11 @@ export function MortgageClient({
             {/* Settings */}
             <Card className="p-5 sm:p-6">
                 <h2 className="text-lg font-medium text-foreground mb-3">Parametri</h2>
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-6 gap-3">
+                    <div className="space-y-1">
+                        <label className="text-xs text-muted">Valoare casă țintă (£)</label>
+                        <input type="number" value={housePrice} onChange={(e) => changeHousePrice(e.target.value)} placeholder="ex. 350000" className={inputClass} />
+                    </div>
                     <div className="space-y-1">
                         <label className="text-xs text-muted">Angajamente lunare (£)</label>
                         <input type="number" value={settings.monthlyCommitments || ""} onChange={(e) => updateSetting("monthlyCommitments", e.target.value)} placeholder="0" className={inputClass} />
@@ -410,7 +506,8 @@ export function MortgageClient({
                                             <td key={c.multiple} className="py-2 pr-4 text-right">
                                                 <div className="text-foreground">{gbp(c.loan)}</div>
                                                 <div className="text-[11px] text-faint">
-                                                    {gbp(c.monthlyPayment)}/lună{settings.deposit > 0 && c.ltv !== null ? ` · LTV ${Math.round(c.ltv)}%` : ""}
+                                                    {gbp(c.monthlyPayment)}/lună
+                                                    {house > 0 ? ` · ${pctOfHouse(c.loan)}% din casă` : settings.deposit > 0 && c.ltv !== null ? ` · LTV ${Math.round(c.ltv)}%` : ""}
                                                 </div>
                                             </td>
                                         ))}

@@ -109,6 +109,8 @@ export interface MortgageRecordInput {
     totalIncome: number | null;
     taxDue: number | null;
     notes?: string | null;
+    /** "ESTIMATE" = projected figures for a tax year not filed yet; kept apart from real documents. Default "MANUAL". */
+    docType?: "MANUAL" | "ESTIMATE";
 }
 
 function cleanTaxYear(v: string): string {
@@ -129,7 +131,7 @@ export async function createManualMortgageRecord(input: MortgageRecordInput): Pr
             userId,
             person: input.person.trim(),
             taxYear: cleanTaxYear(input.taxYear),
-            docType: "MANUAL",
+            docType: input.docType === "ESTIMATE" ? "ESTIMATE" : "MANUAL",
             selfEmploymentProfit: cleanAmount(input.selfEmploymentProfit),
             employmentIncome: cleanAmount(input.employmentIncome),
             totalIncome: cleanAmount(input.totalIncome),

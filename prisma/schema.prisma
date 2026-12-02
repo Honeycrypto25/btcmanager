@@ -2139,7 +2139,7 @@ model MortgageIncomeRecord {
 
   person  String // free text — "Sergiu", "Soția", ...
   taxYear String // "2024-25"
-  docType String @default("SA302") // SA302 | TAX_YEAR_OVERVIEW | TAX_RETURN | MANUAL
+  docType String @default("SA302") // SA302 | TAX_YEAR_OVERVIEW | TAX_RETURN | MANUAL | ESTIMATE (projection, not filed yet)
 
   selfEmploymentProfit Decimal? @db.Decimal(12, 2) // net profit from self-employment
   employmentIncome     Decimal? @db.Decimal(12, 2) // PAYE pay, if any
