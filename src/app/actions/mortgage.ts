@@ -89,13 +89,46 @@ export async function getHousePriceSeries(region: string): Promise<{ points: Hpi
         // The Linked Data API wraps typed literals as { _value, _datatype } — unwrap those.
         const val = (v: unknown): unknown => (v && typeof v === "object" && "_value" in v ? (v as { _value: unknown })._value : v);
         const items = json.result?.items ?? (json.result?.primaryTopic ? [json.result.primaryTopic] : []);
-        const points = items
-            .map((it) => ({ month: String(val(it.refMonth) ?? "").slice(0, 7), averagePrice: Number(val(it.averagePrice)) }))
-            .filter((p) => /^\d{4}-\d{2}$/.test(p.month) && Number.isFinite(p.averagePrice) && p.averagePrice > 0)
-            .sort((a, b) => a.month.localeCompare(b.month));
+
+        // Property names can carry a prefix ("ukhpi:averagePrice"), so match on the suffix.
+        const pick = (obj: Record<string, unknown>, suffix: string): unknown => {
+            const k = Object.keys(obj).find((key) => key.toLowerCase().endsWith(suffix.toLowerCase()));
+            return k ? val(obj[k]) : undefined;
+        };
+        const toPoint = (it: Record<string, unknown>): HpiPoint | null => {
+            const aboutMonth = String(it._about ?? "").match(/month\/(\d{4}-\d{2})/)?.[1];
+            const month = String(pick(it, "refMonth") ?? aboutMonth ?? "").slice(0, 7);
+            const averagePrice = Number(pick(it, "averagePrice"));
+            return /^\d{4}-\d{2}$/.test(month) && Number.isFinite(averagePrice) && averagePrice > 0 ? { month, averagePrice } : null;
+        };
+
+        let points = items.map(toPoint).filter((p): p is HpiPoint => p !== null);
+
         if (points.length === 0) {
-            // Surface what the API actually returned so the parser can be fixed from the message.
-            return { points: [], error: `Format neașteptat de la Land Registry (${items.length} înregistrări). Început răspuns: ${raw.slice(0, 300)}` };
+            // The list view may only carry links to each month, not the figures: fetch every month's own record.
+            const months = [...new Set(items.map((it) => String(it._about ?? "").match(/month\/(\d{4}-\d{2})/)?.[1]).filter((m): m is string => !!m))];
+            if (months.length > 0) {
+                const fetched = await Promise.all(
+                    months.map(async (m) => {
+                        try {
+                            const r = await fetch(`https://landregistry.data.gov.uk/data/ukhpi/region/${region}/month/${m}.json`, { next: { revalidate: 86400 } });
+                            if (!r.ok) return null;
+                            const j = (await r.json()) as { result?: { primaryTopic?: Record<string, unknown> } };
+                            const topic = j.result?.primaryTopic;
+                            return topic ? toPoint({ ...topic, _about: `month/${m}` }) : null;
+                        } catch {
+                            return null;
+                        }
+                    })
+                );
+                points = fetched.filter((p): p is HpiPoint => p !== null);
+            }
+        }
+
+        points.sort((a, b) => a.month.localeCompare(b.month));
+        if (points.length === 0) {
+            // Surface what the API returned so the parser can be fixed from the message.
+            return { points: [], error: `Format neașteptat de la Land Registry (${items.length} înregistrări). Primul element: ${JSON.stringify(items[0] ?? null).slice(0, 400)}` };
         }
         return { points, error: null };
     } catch (e) {
