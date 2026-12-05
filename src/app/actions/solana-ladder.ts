@@ -7,6 +7,7 @@ import { requireAdmin, requireSectionAccess } from "@/lib/permissions";
 import { db } from "@/lib/db";
 import { getSolPriceUsd } from "@/lib/solana/jupiter";
 import { getUsdcBalance } from "@/lib/solana/wallet";
+import { getPriceHistory } from "@/lib/price-history";
 import { cancelAllLadderOrders, runLadderForUser } from "@/lib/solana/ladder";
 import { computeLadder, type LadderLevel } from "@/lib/solana/ladder-levels";
 
@@ -68,7 +69,15 @@ export interface LadderPageData {
     solBought: number;
     solDeposited: number;
     lendConfigured: boolean;
+    /** Daily closes (UTC) for the price chart. */
+    daily: { day: string; close: number }[];
     error: string | null;
+}
+
+/** Live SOL price for the page's refresh (polled every minute while the page is open). */
+export async function getLadderPrice(): Promise<number | null> {
+    await requireSectionAccess("solana");
+    return getSolPriceUsd().catch(() => null);
 }
 
 const n = (d: unknown) => (d === null || d === undefined ? null : Number(d));
@@ -139,10 +148,27 @@ export async function getLadderPageData(): Promise<LadderPageData> {
         });
     }
 
+    // Daily closes from (a bit before) the plan start, at least ~120 days, for the price chart.
+    const starts = [Date.now() - 120 * 86400_000];
+    if (planRow) starts.push(planRow.createdAt.getTime() - 30 * 86400_000);
+    if (orders.length) starts.push(Math.min(...orders.map((o) => new Date(o.createdAt).getTime())) - 30 * 86400_000);
+    const fromDay = new Date(Math.min(...starts)).toISOString().slice(0, 10);
+    let daily: { day: string; close: number }[] = [];
+    try {
+        const h = await getPriceHistory("SOL", fromDay);
+        if (!("error" in h)) {
+            const src = h.sources.find((s) => s.candles.length > 0);
+            if (src) daily = src.candles.map((c) => ({ day: c.day, close: c.close })).sort((a, b) => a.day.localeCompare(b.day));
+        }
+    } catch {
+        daily = [];
+    }
+
     return {
         plan,
         priceNow,
         usdcFree,
+        daily,
         levels,
         orders,
         logs: logRows.map((l) => ({ id: l.id, level: l.level, message: l.message, createdAt: l.createdAt.toISOString() })),

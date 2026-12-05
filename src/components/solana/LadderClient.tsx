@@ -1,11 +1,11 @@
 "use client";
 
-import React, { useMemo, useState, useTransition } from "react";
+import React, { useEffect, useMemo, useState, useTransition } from "react";
 import { format } from "date-fns";
-import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, LineChart, Line, ReferenceLine } from "recharts";
 import { Card, Button, cn } from "@/components/ui/core";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
-import { saveLadderPlan, runLadderNow, stopLadder, reanchorLadder, type LadderPageData } from "@/app/actions/solana-ladder";
+import { saveLadderPlan, runLadderNow, stopLadder, reanchorLadder, getLadderPrice, type LadderPageData } from "@/app/actions/solana-ladder";
 
 const usd = (n: number | null | undefined, d = 2) => (n === null || n === undefined ? "—" : `$${n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 const sol = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 4 }));
@@ -15,7 +15,28 @@ const COLORS = { filled: "#34d399", placed: "#60a5fa", planned: "#6b7280", off: 
 
 export function LadderClient({ data }: { data: LadderPageData }) {
     const isAdmin = useIsAdmin();
-    const { plan, priceNow, usdcFree, levels, orders, logs } = data;
+    const { plan, usdcFree, levels, orders, logs, daily } = data;
+    // Live price: refreshed every minute while the page is open.
+    const [priceNow, setPriceNow] = useState<number | null>(data.priceNow);
+    const [priceAt, setPriceAt] = useState<Date | null>(null);
+    useEffect(() => {
+        let stopped = false;
+        const tick = () => {
+            getLadderPrice()
+                .then((p) => {
+                    if (!stopped && p) {
+                        setPriceNow(p);
+                        setPriceAt(new Date());
+                    }
+                })
+                .catch(() => undefined);
+        };
+        const id = setInterval(tick, 60_000);
+        return () => {
+            stopped = true;
+            clearInterval(id);
+        };
+    }, []);
     const [pending, start] = useTransition();
     const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
     const [confirm, setConfirm] = useState<"stop" | "reanchor" | null>(null);
@@ -59,7 +80,53 @@ export function LadderClient({ data }: { data: LadderPageData }) {
     const waitingDeposits = orders.filter((o) => o.status === "FILLED" && (o.depositStatus === "PENDING" || o.depositStatus === "FAILED"));
     const waitingSol = waitingDeposits.reduce((s, o) => s + (o.solReceived ?? 0), 0);
 
-    const inputCls = "w-28 bg-white/[0.04] border border-border rounded-lg p-1.5 text-foreground text-sm focus:outline-none focus:border-primary";
+    // Value of what was bought, at the live price.
+    const valueNow = priceNow ? data.solBought * priceNow : null;
+    const pnl = valueNow !== null ? valueNow - data.spentUsd : null;
+    const pnlPct = pnl !== null && data.spentUsd > 0 ? (pnl / data.spentUsd) * 100 : null;
+    const collateralValue = priceNow ? data.solDeposited * priceNow : null;
+
+    // Price chart: daily closes + live price, level lines, purchase markers.
+    const priceChart = useMemo(() => {
+        const byDay = new Map<string, { day: string; close: number | null; buy?: number }>();
+        for (const d of daily) byDay.set(d.day, { day: d.day, close: d.close });
+        const today = new Date().toISOString().slice(0, 10);
+        if (priceNow) byDay.set(today, { day: today, close: priceNow, buy: byDay.get(today)?.buy });
+        for (const o of filled) {
+            if (!o.filledAt || !o.usdcSpent || !o.solReceived) continue;
+            const day = o.filledAt.slice(0, 10);
+            const row = byDay.get(day);
+            if (row) row.buy = o.usdcSpent / o.solReceived;
+        }
+        return [...byDay.values()].sort((a, b) => a.day.localeCompare(b.day));
+    }, [daily, priceNow, filled]);
+    const priceDomain = useMemo<[number, number]>(() => {
+        const vals = priceChart.map((r) => r.close ?? 0).filter((v) => v > 0);
+        const lows = [...vals, plan?.floorPriceUsd ?? Infinity];
+        const lo = Math.min(...lows);
+        const hi = Math.max(...vals, 1);
+        return [Math.floor(lo * 0.9), Math.ceil(hi * 1.05)];
+    }, [priceChart, plan]);
+
+    // Invested vs current value, one point per purchase plus "now".
+    const valueChart = useMemo(() => {
+        const closeByDay = new Map(daily.map((d) => [d.day, d.close]));
+        const sorted = [...filled].filter((o) => o.filledAt && o.usdcSpent && o.solReceived).sort((a, b) => (a.filledAt as string).localeCompare(b.filledAt as string));
+        let invested = 0;
+        let solSum = 0;
+        const rows: { label: string; invested: number; value: number }[] = [];
+        for (const o of sorted) {
+            invested += o.usdcSpent as number;
+            solSum += o.solReceived as number;
+            const day = (o.filledAt as string).slice(0, 10);
+            const price = closeByDay.get(day) ?? (o.usdcSpent as number) / (o.solReceived as number);
+            rows.push({ label: format(new Date(o.filledAt as string), "dd.MM"), invested: Math.round(invested * 100) / 100, value: Math.round(solSum * price * 100) / 100 });
+        }
+        if (rows.length > 0 && priceNow) rows.push({ label: "acum", invested: Math.round(invested * 100) / 100, value: Math.round(solSum * priceNow * 100) / 100 });
+        return rows;
+    }, [filled, daily, priceNow]);
+
+    const inputCls ="w-28 bg-white/[0.04] border border-border rounded-lg p-1.5 text-foreground text-sm focus:outline-none focus:border-primary";
 
     return (
         <div className="space-y-6">
@@ -78,6 +145,52 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                 <Card className="p-4"><div className="text-xs text-faint">SOL cumpărat</div><div className="text-lg text-foreground">{sol(data.solBought)}</div><div className="text-xs text-faint">{avg ? `preț mediu ${usd(avg)}` : "—"}</div></Card>
                 <Card className="p-4"><div className="text-xs text-faint">SOL depus în colateral</div><div className="text-lg text-foreground">{sol(data.solDeposited)}</div><div className="text-xs text-faint">{waitingSol > 0 ? `${sol(waitingSol)} în așteptare` : ""}</div></Card>
             </div>
+
+            {filled.length > 0 && (
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    <Card className="p-4"><div className="text-xs text-faint">Valoare acum</div><div className="text-lg text-foreground">{usd(valueNow)}</div><div className="text-xs text-faint">{priceAt ? `actualizat ${format(priceAt, "HH:mm:ss")}` : "se actualizează la 1 minut"}</div></Card>
+                    <Card className="p-4"><div className="text-xs text-faint">Profit / pierdere nerealizat</div><div className={cn("text-lg", pnl !== null && pnl >= 0 ? "text-emerald-300" : "text-red-300")}>{pnl === null ? "—" : `${pnl >= 0 ? "+" : ""}${usd(pnl)}`}</div><div className="text-xs text-faint">{pnlPct === null ? "" : `${pnlPct >= 0 ? "+" : ""}${pnlPct.toFixed(1)}%`}</div></Card>
+                    <Card className="p-4"><div className="text-xs text-faint">Preț mediu / acum</div><div className="text-lg text-foreground">{usd(avg)}</div><div className="text-xs text-faint">{priceNow && avg ? `față de acum ${(((priceNow - avg) / avg) * 100).toFixed(1)}%` : ""}</div></Card>
+                    <Card className="p-4"><div className="text-xs text-faint">Colateral depus (valoare)</div><div className="text-lg text-foreground">{usd(collateralValue)}</div><div className="text-xs text-faint">{sol(data.solDeposited)} SOL</div></Card>
+                </div>
+            )}
+
+            {priceChart.length > 1 && (
+                <Card className="p-5">
+                    <h2 className="text-sm font-medium text-foreground mb-1">Preț SOL, niveluri și achiziții</h2>
+                    <p className="text-xs text-faint mb-3">Linia = închiderea zilnică (ultimul punct e prețul live). Liniile orizontale = nivelurile planului (verde executat, albastru ordin activ, gri planificat). Punctele verzi = achiziții.</p>
+                    <ResponsiveContainer width="100%" height={300}>
+                        <LineChart data={priceChart}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                            <XAxis dataKey="day" tick={{ fontSize: 11 }} stroke="rgba(255,255,255,0.3)" minTickGap={40} />
+                            <YAxis tick={{ fontSize: 11 }} stroke="rgba(255,255,255,0.3)" domain={priceDomain} tickFormatter={(v) => `$${v}`} />
+                            <Tooltip contentStyle={{ background: "#111", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, fontSize: 12 }} formatter={(v, name) => [usd(Number(v)), name === "buy" ? "Achiziție" : "Preț"]} />
+                            {chart.filter((c) => c.rawPrice >= priceDomain[0] && c.rawPrice <= priceDomain[1]).map((c) => (
+                                <ReferenceLine key={c.level} y={c.rawPrice} stroke={c.color} strokeDasharray="4 4" strokeOpacity={0.7} />
+                            ))}
+                            <Line type="monotone" dataKey="close" name="close" stroke="#60a5fa" strokeWidth={2} dot={false} connectNulls />
+                            <Line type="monotone" dataKey="buy" name="buy" stroke="none" dot={{ r: 5, fill: "#34d399", stroke: "#34d399" }} activeDot={{ r: 7 }} isAnimationActive={false} />
+                        </LineChart>
+                    </ResponsiveContainer>
+                </Card>
+            )}
+
+            {valueChart.length > 1 && (
+                <Card className="p-5">
+                    <h2 className="text-sm font-medium text-foreground mb-1">Investit vs valoare</h2>
+                    <p className="text-xs text-faint mb-3">Cât ai pus cumulat (USDC) față de valoarea SOL-ului cumpărat, la prețul zilei achiziției; ultimul punct folosește prețul live.</p>
+                    <ResponsiveContainer width="100%" height={240}>
+                        <LineChart data={valueChart}>
+                            <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
+                            <XAxis dataKey="label" tick={{ fontSize: 11 }} stroke="rgba(255,255,255,0.3)" />
+                            <YAxis tick={{ fontSize: 11 }} stroke="rgba(255,255,255,0.3)" tickFormatter={(v) => `$${v}`} />
+                            <Tooltip contentStyle={{ background: "#111", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, fontSize: 12 }} formatter={(v, name) => [usd(Number(v)), name === "invested" ? "Investit" : "Valoare"]} />
+                            <Line type="stepAfter" dataKey="invested" name="invested" stroke="#9ca3af" strokeWidth={2} dot={false} />
+                            <Line type="monotone" dataKey="value" name="value" stroke="#34d399" strokeWidth={2} dot={{ r: 3 }} />
+                        </LineChart>
+                    </ResponsiveContainer>
+                </Card>
+            )}
 
             {failedDeposits > 0 && (
                 <Card className="p-4 border-red-400/30">
