@@ -55,6 +55,9 @@ model User {
   solanaSettings       SolanaSettings?
   solanaLots           SolanaLot[]
   solanaBuyOrders      SolanaBuyOrder[]
+  solanaLadderPlan     SolanaLadderPlan?
+  solanaLadderOrders   SolanaLadderOrder[]
+  solanaLadderLogs     SolanaLadderLog[]
   botRuns              BotRun[]
   solanaSweeps         SolanaSweep[]
   solanaLendRepays     SolanaLendRepay[]
@@ -1032,6 +1035,84 @@ model SolanaBuyOrder {
   notes         String?   @db.Text
 
   @@index([userId, status])
+}
+
+// --- "Ladder": progressive limit buys on the way down, SOL goes straight to Jupiter Lend collateral ---
+// A fixed grid of price levels (anchorPriceUsd * (1 - stepPercent)^k, down to floorPriceUsd). A fixed total budget
+// is split across the levels that are still below the market (heavier towards the low prices, see skew) and the
+// amounts are recomputed every day by the Solana cron. A level that fills is not re-armed within the same cycle.
+model SolanaLadderPlan {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  enabled        Boolean @default(false)
+  budgetUsd      Decimal @db.Decimal(12, 2) // total USDC the plan may spend (open orders + already filled)
+  floorPriceUsd  Decimal @db.Decimal(14, 4) // lowest level, e.g. the Dec 2022 low
+  stepPercent    Decimal @default(10) @db.Decimal(6, 2) // distance between levels
+  skew           Decimal @default(4) @db.Decimal(6, 2) // lowest level gets `skew` times the weight of the highest
+  anchorPriceUsd Decimal @db.Decimal(14, 4) // price the grid was built from
+  cycle          Int     @default(1) // bumped when the grid is re-anchored
+  reserveUsd     Decimal @default(0) @db.Decimal(12, 2) // USDC always left free in the wallet (never put in orders)
+  depositToLend  Boolean @default(true) // after a fill, deposit the SOL as collateral (same position as the monthly sweep)
+
+  lastRunAt     DateTime?
+  lastRunStatus String? // "ok" | "error"
+  lastRunNote   String?   @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+enum SolanaLadderOrderStatus {
+  PLACED // resting on Jupiter
+  FILLED // executed
+  CANCELLED // cancelled (replaced by a new amount, level no longer valid, plan stopped)
+}
+
+model SolanaLadderOrder {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  cycle         Int
+  levelIndex    Int
+  status        SolanaLadderOrderStatus @default(PLACED)
+  limitPriceUsd Decimal                 @db.Decimal(14, 4)
+  amountUsd     Decimal                 @db.Decimal(12, 4) // USDC put up
+  solPlanned    Decimal                 @db.Decimal(20, 9)
+  jupiterOrderKey String
+  txSignature   String?
+
+  createdAt     DateTime  @default(now())
+  lastCheckedAt DateTime?
+  cancelledAt   DateTime?
+  filledAt      DateTime?
+  usdcSpent     Decimal?  @db.Decimal(14, 4)
+  solReceived   Decimal?  @db.Decimal(20, 9) // net of fees
+  fillTx        String?
+
+  // Deposit into the Jupiter Lend position: "NONE" (not needed / off), "PENDING", "DONE", "FAILED"
+  depositStatus   String    @default("NONE")
+  depositAttempts Int       @default(0)
+  depositTx       String?
+  depositedSol    Decimal?  @db.Decimal(20, 9)
+  depositedAt     DateTime?
+  depositError    String?   @db.Text
+
+  @@index([userId, status])
+  @@index([userId, cycle, levelIndex])
+}
+
+model SolanaLadderLog {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  level     String   @default("info") // "info" | "warn" | "error"
+  message   String   @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
 }
 
 // One row per executed (or attempted) monthly sweep — the excess SOL above

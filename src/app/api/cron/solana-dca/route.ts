@@ -3,6 +3,7 @@ export const maxDuration = 300;
 
 import { NextRequest, NextResponse } from "next/server";
 import { runSolanaDcaForAllUsers } from "@/lib/solana/dca";
+import { runSolanaLadderForAllUsers } from "@/lib/solana/ladder";
 import { expirePageCache } from "@/lib/page-cache";
 
 /**
@@ -30,6 +31,13 @@ export async function GET(req: NextRequest) {
     }
 
     const results = await runSolanaDcaForAllUsers();
+    // Ladder (progressive limit buys + collateral deposit): runs right after the DCA, same schedule. Never blocks the DCA result.
+    let ladder: unknown = null;
+    try {
+        ladder = await runSolanaLadderForAllUsers();
+    } catch (e) {
+        ladder = { error: e instanceof Error ? e.message : String(e) };
+    }
     expirePageCache(); // new bot/sync data → cached pages rebuild on their next view
-    return NextResponse.json({ results });
+    return NextResponse.json({ results, ladder });
 }

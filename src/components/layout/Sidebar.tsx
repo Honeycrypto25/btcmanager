@@ -93,6 +93,7 @@ const navEntries: NavEntry[] = [
         items: [
             { name: 'DCA automat', href: '/solana', icon: Coins },
             { name: 'Statistici', href: '/solana/stats', icon: BarChart3 },
+            { name: 'Plan pe scădere', href: '/solana/ladder', icon: Layers },
             { name: 'Eva (DCA)', href: '/solana/eva', icon: Sparkles },
             { name: 'Eva Statistici', href: '/solana/eva/stats', icon: BarChart3 },
         ],
