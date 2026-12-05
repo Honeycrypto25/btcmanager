@@ -23,7 +23,8 @@ export type WindDownChain = "base" | "bnb";
 const ERC20_ABI = ["function balanceOf(address owner) view returns (uint256)"];
 const WRAP_ABI = ["function deposit() payable"];
 
-interface ChainCfg {
+export interface ChainCfg {
+    chainId: number;
     label: string;
     nativeSymbol: string;
     wrappedSymbol: string;
@@ -41,8 +42,9 @@ interface ChainCfg {
     active: (addr: string) => Promise<Map<string, unknown>>;
 }
 
-const CFG: Record<WindDownChain, ChainCfg> = {
+export const CFG: Record<WindDownChain, ChainCfg> = {
     base: {
+        chainId: baseConst.BASE_CHAIN_ID,
         label: "Base (ETH)",
         nativeSymbol: "ETH",
         wrappedSymbol: "WETH",
@@ -60,6 +62,7 @@ const CFG: Record<WindDownChain, ChainCfg> = {
         active: base.getActiveOrders,
     },
     bnb: {
+        chainId: bnbConst.BNB_CHAIN_ID,
         label: "BNB Chain",
         nativeSymbol: "BNB",
         wrappedSymbol: "WBNB",
@@ -105,7 +108,7 @@ export interface WindDownPreview {
     warnings: string[];
 }
 
-async function balances(cfg: ChainCfg, address: string) {
+export async function balances(cfg: ChainCfg, address: string) {
     const provider = cfg.provider();
     const [nativeRaw, wrappedRaw, stableRaw] = await Promise.all([
         provider.getBalance(address),

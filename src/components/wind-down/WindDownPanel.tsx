@@ -2,8 +2,16 @@
 
 import React, { useCallback, useState, useTransition } from "react";
 import { Card, Button, cn } from "@/components/ui/core";
-import { previewWindDown, runWindDownStep } from "@/app/actions/wind-down";
+import {
+    previewWindDown,
+    runWindDownStep,
+    previewBridgeAction,
+    runBridgeAction,
+    bridgeStatusAction,
+    fundGasAction,
+} from "@/app/actions/wind-down";
 import type { WindDownPreview } from "@/lib/wind-down";
+import type { BridgePreview } from "@/lib/wind-down/bridge";
 
 type Step = "disable" | "cancel" | "sell";
 
@@ -43,6 +51,52 @@ export function WindDownPanel({ chain }: { chain: "base" | "bnb" }) {
         setLog([]);
         start(async () => {
             const r = await runWindDownStep(chain, step, { includeNative, gasReserve: reserve });
+            setLog(r.log);
+            refresh();
+        });
+    }
+
+    const [bridgeAmount, setBridgeAmount] = useState(5);
+    const [gasAmount, setGasAmount] = useState(3);
+    const [quote, setQuote] = useState<BridgePreview | null>(null);
+    const [bridgeTx, setBridgeTx] = useState<string>("");
+    const [bridgeInfo, setBridgeInfo] = useState<string | null>(null);
+    const [confirmGas, setConfirmGas] = useState(false);
+
+    function doQuote() {
+        setLog([]);
+        setBridgeInfo(null);
+        start(async () => {
+            const r = await previewBridgeAction(chain, bridgeAmount);
+            if ("error" in r) {
+                setQuote(null);
+                setLog([r.error]);
+            } else setQuote(r);
+        });
+    }
+
+    function doBridge() {
+        setLog([]);
+        start(async () => {
+            const r = await runBridgeAction(chain, bridgeAmount);
+            setLog(r.log);
+            if (r.txHash) setBridgeTx(r.txHash);
+            setQuote(null);
+            refresh();
+        });
+    }
+
+    function doStatus() {
+        start(async () => {
+            setBridgeInfo(await bridgeStatusAction(chain, bridgeTx));
+        });
+    }
+
+    function doFundGas() {
+        setConfirmGas(false);
+        setLog([]);
+        start(async () => {
+            const r = await fundGasAction(chain, gasAmount);
             setLog(r.log);
             refresh();
         });
@@ -158,6 +212,54 @@ export function WindDownPanel({ chain }: { chain: "base" | "bnb" }) {
                                         )}
                                     </div>
                                 ))}
+                            </div>
+                            <div className="rounded-xl border border-white/[0.06] p-3 space-y-3">
+                                <div>
+                                    <div className="text-sm text-foreground">4. Bridge spre portofelul botului Solana (USDC)</div>
+                                    <div className="text-xs text-faint">
+                                        Destinația e adresa botului Solana, citită de server, nu poate fi schimbată de aici. Începe cu o sumă mică de test.
+                                    </div>
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
+                                    <span>Alimentare gaz:</span>
+                                    <input type="number" step="any" value={gasAmount} onChange={(e) => setGasAmount(Number(e.target.value))} className="w-20 bg-white/[0.04] border border-border rounded-lg p-1 text-foreground text-sm" />
+                                    <span>{p.stableSymbol} → {p.nativeSymbol}</span>
+                                    {confirmGas ? (
+                                        <>
+                                            <Button size="sm" variant="primary" disabled={pending} onClick={doFundGas}>Confirm</Button>
+                                            <Button size="sm" variant="ghost" onClick={() => setConfirmGas(false)}>Renunță</Button>
+                                        </>
+                                    ) : (
+                                        <Button size="sm" variant="secondary" disabled={pending} onClick={() => setConfirmGas(true)}>Execută</Button>
+                                    )}
+                                </div>
+
+                                <div className="flex flex-wrap items-center gap-3 text-sm text-muted">
+                                    <span>Sumă bridge:</span>
+                                    <input type="number" step="any" value={bridgeAmount} onChange={(e) => { setBridgeAmount(Number(e.target.value)); setQuote(null); }} className="w-24 bg-white/[0.04] border border-border rounded-lg p-1 text-foreground text-sm" />
+                                    <span>{p.stableSymbol}</span>
+                                    <Button size="sm" variant="secondary" disabled={pending} onClick={doQuote}>Previzualizează cotația</Button>
+                                </div>
+
+                                {quote && (
+                                    <div className="text-xs text-muted space-y-1 border-t border-white/[0.06] pt-2">
+                                        <div>Trimiți {quote.amountUsd} {p.stableSymbol} → primești ~{quote.receiveUsdc.toFixed(2)} USDC (minim {quote.receiveMinUsdc.toFixed(2)}) prin {quote.tool}.</div>
+                                        <div>Taxe estimate: ~${quote.feesUsd.toFixed(2)}{quote.durationSec ? ` · timp estimat ~${Math.round(quote.durationSec / 60)} min` : ""}.</div>
+                                        <div className="break-all">Destinație Solana: {quote.solanaAddress}</div>
+                                        <Button size="sm" variant="primary" disabled={pending} onClick={doBridge}>
+                                            Confirm bridge
+                                        </Button>
+                                    </div>
+                                )}
+
+                                {bridgeTx && (
+                                    <div className="flex flex-wrap items-center gap-3 text-xs text-muted">
+                                        <span className="break-all">Ultimul bridge: {bridgeTx}</span>
+                                        <Button size="sm" variant="ghost" disabled={pending} onClick={doStatus}>Verifică starea bridge-ului</Button>
+                                        {bridgeInfo && <span className="text-foreground">{bridgeInfo}</span>}
+                                    </div>
+                                )}
                             </div>
                             <Button size="sm" variant="ghost" onClick={refresh} disabled={pending}>
                                 Reîmprospătează soldurile
