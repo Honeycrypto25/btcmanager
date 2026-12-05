@@ -206,7 +206,13 @@ export async function windDownCancelOrders(chain: WindDownChain, userId: string)
     const address = await wallet.getAddress();
     const { orders } = await loadOrders(chain, userId, address, cfg);
     if (orders.length === 0) return ["Nu există ordine deschise de anulat."];
+    // Each cancel is an on-chain tx that waits for confirmation; many in one request can hit the serverless time limit.
+    // So do a small batch per click and say how many are left.
+    const BATCH = 10;
+    let processed = 0;
     for (const o of orders) {
+        if (o.live !== false && processed >= BATCH) continue;
+        if (o.live !== false) processed++;
         const tag = `${o.kind === "SELL" ? "Vânzare" : "Cumpărare"} ${o.hash.slice(0, 10)}…`;
         if (o.live === false) {
             log.push(`${tag}: nu mai e activ în orderbook (executat/expirat), îl las pe sincronizarea normală.`);
@@ -231,6 +237,8 @@ export async function windDownCancelOrders(chain: WindDownChain, userId: string)
             log.push(`${tag}: EȘUAT — ${e instanceof Error ? e.message : String(e)}`);
         }
     }
+    const left = orders.filter((o) => o.live !== false).length - processed;
+    if (left > 0) log.push(`Au mai rămas ${left} ordine active — apasă din nou „Execută” la pasul 2.`);
     return log;
 }
 
