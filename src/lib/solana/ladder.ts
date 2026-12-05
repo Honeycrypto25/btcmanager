@@ -132,7 +132,8 @@ async function depositPending(userId: string, wallet: string): Promise<string | 
                     const share = (amount * Number(o.solReceived ?? 0)) / total;
                     await db.solanaLadderOrder.update({ where: { id: o.id }, data: { depositStatus: "DONE", depositTx: signature, depositedSol: share, depositedAt: now, depositError: null, depositAttempts: { increment: 1 } } });
                 }
-                await log(userId, "info", `Depus ${amount} SOL ca și colateral în poziția #${positionId}. https://solscan.io/tx/${signature}${total - amount > 1e-6 ? ` (rămân ${(total - amount).toFixed(4)} SOL în portofel, sub rotunjirea la 1 zecimală)` : ""}`);
+                const sources = pending.map((o) => `nivel ${o.levelIndex} ($${Number(o.limitPriceUsd).toFixed(2)}): ${Number(o.solReceived ?? 0).toFixed(4)} SOL`).join("; ");
+                await log(userId, "info", `Depus ${amount} SOL ca și colateral în poziția #${positionId}, din execuțiile planului (${sources}). https://solscan.io/tx/${signature}${total - amount > 1e-6 ? ` (rămân ${(total - amount).toFixed(4)} SOL în portofel, sub rotunjirea la 1 zecimală)` : ""}`);
                 return null;
             }
         } catch (e) {
