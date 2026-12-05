@@ -106,8 +106,9 @@ export async function executeSwap(wallet: Wallet, params: {
     // gas. Simulate it locally first (estimateGas throws on revert) and, if it
     // fails, retry with a fresh quote/route before giving up. Nothing is sent
     // — and no gas is spent — unless the simulation passes.
-    const MAX_ATTEMPTS = 3;
-    let quote: SwapResponse | null = null;
+    // A swap can still revert on-chain after passing the simulation (price/route moved in between).
+    // A reverted tx moves no funds (only a little gas), so it is safe to retry with a fresh quote.
+    const MAX_ATTEMPTS = 4;
     let lastReason = "";
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
         const candidate = await oneinchFetch<SwapResponse>(`${ONEINCH_SWAP_API_BASE}/${BNB_CHAIN_ID}/swap?${qs.toString()}`);
@@ -117,29 +118,33 @@ export async function executeSwap(wallet: Wallet, params: {
                 data: candidate.tx.data,
                 value: BigInt(candidate.tx.value),
             });
-            quote = candidate;
-            break;
         } catch (err) {
             lastReason = err instanceof Error ? err.message.slice(0, 200) : String(err);
             if (attempt < MAX_ATTEMPTS) await new Promise((r) => setTimeout(r, 1500));
+            continue;
         }
-    }
-    if (!quote) {
-        throw new Error(`Swap simulation failed ${MAX_ATTEMPTS} times, nothing was sent (no gas spent): ${lastReason}`);
-    }
 
-    const sent = await wallet.sendTransaction({
-        to: quote.tx.to,
-        data: quote.tx.data,
-        value: BigInt(quote.tx.value),
-    });
-    const receipt = await sent.wait();
-    if (!receipt || receipt.status !== 1) {
-        throw new Error(`Swap transaction failed on-chain (${sent.hash})`);
+        try {
+            const sent = await wallet.sendTransaction({
+                to: candidate.tx.to,
+                data: candidate.tx.data,
+                value: BigInt(candidate.tx.value),
+            });
+            const receipt = await sent.wait();
+            if (receipt && receipt.status === 1) {
+                const feeBnb = Number(formatUnits(receipt.gasUsed * receipt.gasPrice, 18));
+                return { txHash: sent.hash, feeBnb, dstAmountRaw: candidate.dstAmount };
+            }
+            lastReason = `reverted on-chain (${sent.hash})`;
+        } catch (err) {
+            // Only a revert is safe to retry; anything else (network error, etc.) could mean the tx went through.
+            if ((err as { code?: string }).code !== "CALL_EXCEPTION") throw err;
+            const hash = (err as { receipt?: { hash?: string } }).receipt?.hash ?? "";
+            lastReason = `reverted on-chain ${hash}`.trim();
+        }
+        if (attempt < MAX_ATTEMPTS) await new Promise((r) => setTimeout(r, 2000));
     }
-
-    const feeBnb = Number(formatUnits(receipt.gasUsed * receipt.gasPrice, 18));
-    return { txHash: sent.hash, feeBnb, dstAmountRaw: quote.dstAmount };
+    throw new Error(`Swap failed after ${MAX_ATTEMPTS} attempts (nothing was swapped, only a little gas spent): ${lastReason}`);
 }
 
 // --- Limit Order Protocol v4 (used for the take-profit sell order) ---
