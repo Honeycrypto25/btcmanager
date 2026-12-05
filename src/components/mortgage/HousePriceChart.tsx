@@ -68,7 +68,7 @@ export function HousePriceChart({ targetPrice }: { targetPrice: number }) {
                         <LineChart data={points}>
                             <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.06)" />
                             <XAxis dataKey="month" tick={{ fontSize: 11 }} stroke="rgba(255,255,255,0.3)" minTickGap={40} />
-                            <YAxis tick={{ fontSize: 11 }} stroke="rgba(255,255,255,0.3)" domain={["auto", "auto"]} tickFormatter={(v) => `£${Math.round(Number(v) / 1000)}k`} />
+                            <YAxis tick={{ fontSize: 11 }} stroke="rgba(255,255,255,0.3)" domain={[(min: number) => Math.floor(Math.min(min, targetPrice > 0 ? targetPrice : min) * 0.97), (max: number) => Math.ceil(Math.max(max, targetPrice > 0 ? targetPrice : max) * 1.03)]} tickFormatter={(v) => `£${Math.round(Number(v) / 1000)}k`} />
                             <Tooltip
                                 contentStyle={{ background: "#111", border: "1px solid rgba(255,255,255,0.1)", borderRadius: 8, fontSize: 12 }}
                                 formatter={(v) => gbp(Number(v))}

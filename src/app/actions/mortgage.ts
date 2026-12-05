@@ -110,19 +110,29 @@ export async function getHousePriceSeries(region: string): Promise<{ points: Hpi
             // The list view may only carry links to each month, not the figures: fetch every month's own record.
             const months = [...new Set(items.map((it) => String(it._about ?? "").match(/month\/(\d{4}-\d{2})/)?.[1]).filter((m): m is string => !!m))];
             if (months.length > 0) {
-                const fetched = await Promise.all(
-                    months.map(async (m) => {
+                const fetchMonth = async (m: string): Promise<HpiPoint | null> => {
+                    // One retry: the API drops some requests when many arrive at once.
+                    for (let attempt = 0; attempt < 2; attempt++) {
                         try {
                             const r = await fetch(`https://landregistry.data.gov.uk/data/ukhpi/region/${region}/month/${m}.json`, { next: { revalidate: 86400 } });
-                            if (!r.ok) return null;
-                            const j = (await r.json()) as { result?: { primaryTopic?: Record<string, unknown> } };
-                            const topic = j.result?.primaryTopic;
-                            return topic ? toPoint({ ...topic, _about: `month/${m}` }) : null;
+                            if (r.ok) {
+                                const j = (await r.json()) as { result?: { primaryTopic?: Record<string, unknown> } };
+                                const topic = j.result?.primaryTopic;
+                                const p = topic ? toPoint({ ...topic, _about: `month/${m}` }) : null;
+                                if (p) return p;
+                            }
                         } catch {
-                            return null;
+                            /* retry */
                         }
-                    })
-                );
+                        await new Promise((resolve) => setTimeout(resolve, 300));
+                    }
+                    return null;
+                };
+                // Small batches instead of all 72 at once.
+                const fetched: (HpiPoint | null)[] = [];
+                for (let i = 0; i < months.length; i += 6) {
+                    fetched.push(...(await Promise.all(months.slice(i, i + 6).map(fetchMonth))));
+                }
                 points = fetched.filter((p): p is HpiPoint => p !== null);
             }
         }

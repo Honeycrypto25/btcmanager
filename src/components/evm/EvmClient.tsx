@@ -9,6 +9,7 @@ import { upsertEvmSettings, runEvmDcaNow, runEvmDcaForceNow, runEvmSweepNow, typ
 import { formatUsd, type SettingsDTO } from "./shared";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { EvmLimitBuyCard, type LimitBuyDTO } from "./EvmLimitBuyCard";
+import { WindDownPanel } from "@/components/wind-down/WindDownPanel";
 
 /** Vercel Cron for /api/cron/base-dca runs daily at 09:10 UTC (see vercel.json) — this just mirrors that schedule for display. */
 function nextCronRunUtc(): Date {
@@ -219,6 +220,8 @@ export function EvmClient({
                     defaultAmountUsd={Number(settings.buyAmountUsd)}
                 />
             )}
+
+            {isAdmin && <WindDownPanel chain="base" />}
 
             {/* Settings */}
             <Card className="space-y-4">

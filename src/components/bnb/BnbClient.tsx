@@ -8,6 +8,7 @@ import { Card, Button, cn } from "@/components/ui/core";
 import { upsertBnbSettings, runBnbDcaNow, runBnbDcaForceNow, runBnbSweepNow, type BnbSettingsInput } from "@/app/actions/bnb";
 import { formatUsd, type SettingsDTO } from "./shared";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
+import { WindDownPanel } from "@/components/wind-down/WindDownPanel";
 
 /** Vercel Cron for /api/cron/bnb-dca runs daily at 09:20 UTC (see vercel.json) — this just mirrors that schedule for display. */
 function nextCronRunUtc(): Date {
@@ -207,6 +208,8 @@ export function BnbClient({
                     {!settings && isAdmin && <span className="text-xs text-faint">Salvează întâi setările mai jos.</span>}
                 </div>
             </Card>
+
+            {isAdmin && <WindDownPanel chain="bnb" />}
 
             {/* Settings */}
             <Card className="space-y-4">

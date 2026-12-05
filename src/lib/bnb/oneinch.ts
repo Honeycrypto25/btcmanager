@@ -179,6 +179,19 @@ export async function createTakeProfitSellOrder(wallet: Wallet, params: {
     return { orderHash: order.getOrderHash(BNB_CHAIN_ID) };
 }
 
+/** Cancels a resting limit order on-chain (costs a little BNB gas): mirrors the Base/Polygon implementation. */
+export async function cancelLimitOrder(wallet: Wallet, orderHash: string): Promise<{ txHash: string }> {
+    const order = await getOrderByHash(orderHash);
+    if (!order) throw new Error("Ordinul nu mai există în orderbook-ul 1inch (probabil s-a executat sau a expirat deja).");
+    const contract = new Contract(getLimitOrderContract(BNB_CHAIN_ID), ["function cancelOrder(uint256 makerTraits, bytes32 orderHash) external"], wallet);
+    const tx = await contract.cancelOrder(BigInt(order.data.makerTraits), orderHash);
+    const receipt = await tx.wait();
+    if (!receipt || receipt.status !== 1) {
+        throw new Error(`Anularea ordinului a eșuat on-chain (${tx.hash})`);
+    }
+    return { txHash: tx.hash };
+}
+
 function api(): Api {
     return new Api({ authKey: apiKey(), networkId: BNB_CHAIN_ID, httpConnector: countingOneInchConnector(new FetchProviderConnector()) });
 }
