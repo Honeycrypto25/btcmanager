@@ -8,8 +8,6 @@ export type { BotUptime, UptimeDay, DayStatus } from "@/lib/bot-uptime-calc";
 
 async function lotDatesFor(bot: string, userId: string, settingsId?: string): Promise<Date[]> {
     if (bot === "SOL") return (await db.solanaLot.findMany({ where: { userId, status: { not: "FAILED" } }, select: { boughtAt: true } })).map((l) => l.boughtAt);
-    if (bot === "BASE") return (await db.evmLot.findMany({ where: { userId, status: { not: "FAILED" } }, select: { boughtAt: true } })).map((l) => l.boughtAt);
-    if (bot === "BNB") return (await db.bnbLot.findMany({ where: { userId, status: { not: "FAILED" } }, select: { boughtAt: true } })).map((l) => l.boughtAt);
     if (bot === "EVA") return (await db.evaLot.findMany({ where: { userId, status: { not: "FAILED" } }, select: { boughtAt: true } })).map((l) => l.boughtAt);
     if (bot.startsWith("POLYGON:") && settingsId)
         return (await db.polygonTokenLot.findMany({ where: { settingsId, status: { not: "FAILED" } }, select: { soldAt: true } })).map((l) => l.soldAt);
@@ -46,18 +44,14 @@ export async function getBotUptime(opts: { userId: string; bot: string; label: s
     });
 }
 
-const LABELS = { SOL: "Solana (SOL)", BASE: "Base (ETH)", BNB: "BNB", EVA: "EVA" } as const;
+const LABELS = { SOL: "Solana (SOL)", EVA: "EVA" } as const;
 
-/** Uptime for a single-settings DCA bot (SOL / BASE / BNB / EVA), loading its settings itself. */
+/** Uptime for a single-settings DCA bot (SOL / EVA), loading its settings itself. */
 export async function getDcaBotUptime(userId: string, bot: keyof typeof LABELS): Promise<BotUptime> {
     const s =
         bot === "SOL"
             ? await db.solanaSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true } })
-            : bot === "BASE"
-              ? await db.evmSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true } })
-              : bot === "BNB"
-                ? await db.bnbSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true } })
-                : await db.evaSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true } });
+            : await db.evaSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true } });
     return getBotUptime({ userId, bot, label: LABELS[bot], enabled: s?.enabled ?? false, intervalHours: s?.intervalHours ?? 24 });
 }
 

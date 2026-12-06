@@ -12,8 +12,6 @@ export const SECTION_KEYS = [
     "t212",
     "investments",
     "solana",
-    "base",
-    "bnb",
     "geod",
     "myst",
     "selfEmployed",
@@ -29,8 +27,6 @@ export const SECTION_LABELS: Record<SectionKey, string> = {
     t212: "Trading 212",
     investments: "Investiții (Vanguard, Goals)",
     solana: "Solana DCA",
-    base: "Base (ETH) DCA",
-    bnb: "BNB Chain DCA",
     geod: "GEODNET Reverse-DCA",
     myst: "MYST Reverse-DCA",
     selfEmployed: "Self Employed / Taxe",
@@ -89,8 +85,6 @@ export function sectionHomeHref(section: SectionKey): string {
         case "t212": return "/t212";
         case "investments": return "/investments";
         case "solana": return "/solana";
-        case "base": return "/base";
-        case "bnb": return "/bnb";
         case "geod": return "/polygon/geod";
         case "myst": return "/polygon/myst";
         case "selfEmployed": return "/self-employed";

@@ -4,7 +4,7 @@ import { getOverviewData, getCalendarWeekStats, getCalendarMonthStats } from "@/
 import { buildReportHtml } from "@/lib/email/report-template";
 import { getExchangeRate } from "@/lib/fx";
 import { getBtcEvolution, getT212Evolution, getVanguardEvolution } from "@/lib/overview-evolution";
-import { getSolanaDcaReportData, getEvmDcaReportData, getBnbDcaReportData, getEvaDcaReportData, getPolygonDcaReportData } from "@/lib/email/dca-report-data";
+import { getSolanaDcaReportData, getEvaDcaReportData, getPolygonDcaReportData } from "@/lib/email/dca-report-data";
 import { logEmail } from "@/lib/email/email-log";
 import { getLendReportData } from "@/lib/email/lend-report-data";
 
@@ -49,10 +49,8 @@ async function getReportExtras(start: Date, end: Date) {
     // Each DCA read is isolated behind its own catch, same reasoning as the
     // outer try/catch below — a Solana RPC hiccup or a missing BASE_PRIVATE_KEY
     // should never take down the whole report, just that one card.
-    const [solanaDca, evmDca, bnbDca, evaDca, polygonDca, lend] = await Promise.all([
+    const [solanaDca, evaDca, polygonDca, lend] = await Promise.all([
         getSolanaDcaReportData().catch(() => null),
-        getEvmDcaReportData().catch(() => null),
-        getBnbDcaReportData().catch(() => null),
         getEvaDcaReportData().catch(() => null),
         getPolygonDcaReportData().catch(() => null),
         getLendReportData(start, end),
@@ -69,14 +67,12 @@ async function getReportExtras(start: Date, end: Date) {
             vanguard: vanguardEvo.totals,
             evolution: { btc: btcEvo, t212: t212Evo, vanguard: vanguardEvo.evolution },
             solanaDca,
-            evmDca,
-            bnbDca,
             evaDca,
             polygonDca,
             lend,
         };
     } catch {
-        return { vanguard: null, evolution: null, solanaDca, evmDca, bnbDca, evaDca, polygonDca, lend };
+        return { vanguard: null, evolution: null, solanaDca, evaDca, polygonDca, lend };
     }
 }
 
@@ -91,7 +87,7 @@ export async function sendWeeklyReport(): Promise<{ ok: true } | { ok: false; er
         // Săptămâna calendaristică ÎNCHEIATĂ cel mai recent (luni-duminică),
         // nu ultimele 7 zile de la momentul rulării.
         const { start, end, ...windowStats } = await getCalendarWeekStats(1);
-        const { vanguard, evolution, solanaDca, evmDca, bnbDca, evaDca, polygonDca, lend } = await getReportExtras(start, end);
+        const { vanguard, evolution, solanaDca, evaDca, polygonDca, lend } = await getReportExtras(start, end);
         const botPeriod = await getBotPeriodReport(start, end).catch((): BotPeriodRow[] => []);
 
         const html = buildReportHtml({
@@ -104,8 +100,6 @@ export async function sendWeeklyReport(): Promise<{ ok: true } | { ok: false; er
             vanguard,
             evolution,
             solanaDca,
-            evmDca,
-            bnbDca,
             evaDca,
             polygonDca,
             lend,
@@ -143,7 +137,7 @@ export async function sendMonthlyReport(): Promise<{ ok: true } | { ok: false; e
         // prinde deja o tranzacție din ziua 1 a lunii noi, înainte ca
         // raportul, tot pe ziua 1, să ruleze).
         const { start, end, ...windowStats } = await getCalendarMonthStats(1);
-        const { vanguard, evolution, solanaDca, evmDca, bnbDca, evaDca, polygonDca, lend } = await getReportExtras(start, end);
+        const { vanguard, evolution, solanaDca, evaDca, polygonDca, lend } = await getReportExtras(start, end);
         const botPeriod = await getBotPeriodReport(start, end).catch((): BotPeriodRow[] => []);
 
         const html = buildReportHtml({
@@ -156,8 +150,6 @@ export async function sendMonthlyReport(): Promise<{ ok: true } | { ok: false; e
             vanguard,
             evolution,
             solanaDca,
-            evmDca,
-            bnbDca,
             evaDca,
             polygonDca,
             lend,

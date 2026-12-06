@@ -322,8 +322,6 @@ export function buildReportHtml(opts: {
     evolution?: { btc: AssetEvolution; t212: AssetEvolution; vanguard: AssetEvolution } | null;
     /** Null when that bot has never been configured (no settings row) — the card is simply omitted, same as t212.connected / vanguard.accountCount. */
     solanaDca?: DcaReportAsset | null;
-    evmDca?: DcaReportAsset | null;
-    bnbDca?: DcaReportAsset | null;
     evaDca?: DcaReportAsset | null;
     polygonDca?: PolygonDcaReportSummary | null;
     /** Jupiter Lend loan funding the bot; omitted when none is configured. */
@@ -331,7 +329,7 @@ export function buildReportHtml(opts: {
     /** Cycles closed + realized profit per bot for the period vs the one before; empty/omitted hides the section. */
     botPeriod?: BotPeriodRow[];
 }): string {
-    const { periodType, periodLabel, data, windowStats, dashboardUrl, vanguard, evolution, solanaDca, evmDca, bnbDca, evaDca, polygonDca, lend, botPeriod } = opts;
+    const { periodType, periodLabel, data, windowStats, dashboardUrl, vanguard, evolution, solanaDca, evaDca, polygonDca, lend, botPeriod } = opts;
     const badge = periodType === 'weekly' ? 'WEEKLY REPORT' : 'MONTHLY REPORT';
     const windowLabel = periodType === 'weekly' ? 'This week' : 'Last month';
 
@@ -475,8 +473,6 @@ export function buildReportHtml(opts: {
                 extraLine: evoText(evolution?.vanguard) || undefined,
             }) : ''}
             ${solanaDca ? dcaAssetCard(solanaDca, COLORS.solana) : ''}
-            ${evmDca ? dcaAssetCard(evmDca, COLORS.base) : ''}
-            ${bnbDca ? dcaAssetCard(bnbDca, COLORS.bnb) : ''}
             ${evaDca ? dcaAssetCard(evaDca, COLORS.eva) : ''}
             ${polygonDca ? polygonReportCard(polygonDca, COLORS.polygon) : ''}
             ${lend ? lendReportCard(lend, COLORS.accent, periodType) : ''}

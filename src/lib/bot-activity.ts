@@ -28,11 +28,9 @@ export async function getBotActivity(userId: string): Promise<BotActivity[]> {
     const since30 = new Date(Date.now() - 30 * 86_400_000);
     const profits = new Map((await getBotProfits(userId)).map((p) => [p.key, p.profit30d]));
 
-    // --- Buy-first DCA bots: Solana, Base, BNB, EVA ---
-    const [solS, evmS, bnbS, evaS] = await Promise.all([
+    // --- Buy-first DCA bots: Solana, EVA ---
+    const [solS, evaS] = await Promise.all([
         db.solanaSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true, lastRunAt: true } }),
-        db.evmSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true, lastRunAt: true } }),
-        db.bnbSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true, lastRunAt: true } }),
         db.evaSettings.findUnique({ where: { userId }, select: { enabled: true, intervalHours: true, lastRunAt: true } }),
     ]);
 
@@ -59,24 +57,6 @@ export async function getBotActivity(userId: string): Promise<BotActivity[]> {
             ]);
             return { placed: agg._max.sellOrderCreatedAt, checked: agg._max.lastCheckedAt, finalized: filled._max.soldAt, count30, buyPlaced: bo._max.createdAt, buyChecked: bo._max.lastCheckedAt, buyFinalized: boFilled._max.filledAt };
         },
-        BASE: async () => {
-            const [agg, filled, count30, bo, boFilled] = await Promise.all([
-                db.evmLot.aggregate({ where: { userId }, _max: { sellOrderCreatedAt: true, lastCheckedAt: true } }),
-                db.evmLot.aggregate({ where: { userId, status: "FILLED" }, _max: { soldAt: true } }),
-                db.evmLot.count({ where: { userId, status: "FILLED", soldAt: { gte: since30 } } }),
-                db.evmBuyOrder.aggregate({ where: { userId }, _max: { createdAt: true, lastCheckedAt: true } }),
-                db.evmBuyOrder.aggregate({ where: { userId, status: "FILLED" }, _max: { filledAt: true } }),
-            ]);
-            return { placed: agg._max.sellOrderCreatedAt, checked: agg._max.lastCheckedAt, finalized: filled._max.soldAt, count30, buyPlaced: bo._max.createdAt, buyChecked: bo._max.lastCheckedAt, buyFinalized: boFilled._max.filledAt };
-        },
-        BNB: async () => {
-            const [agg, filled, count30] = await Promise.all([
-                db.bnbLot.aggregate({ where: { userId }, _max: { sellOrderCreatedAt: true, lastCheckedAt: true } }),
-                db.bnbLot.aggregate({ where: { userId, status: "FILLED" }, _max: { soldAt: true } }),
-                db.bnbLot.count({ where: { userId, status: "FILLED", soldAt: { gte: since30 } } }),
-            ]);
-            return { placed: agg._max.sellOrderCreatedAt, checked: agg._max.lastCheckedAt, finalized: filled._max.soldAt, count30, ...NO_BUY };
-        },
         EVA: async () => {
             const [agg, filled, count30] = await Promise.all([
                 db.evaLot.aggregate({ where: { userId }, _max: { sellOrderCreatedAt: true, lastCheckedAt: true } }),
@@ -89,8 +69,6 @@ export async function getBotActivity(userId: string): Promise<BotActivity[]> {
 
     const lotBots = [
         { bot: "SOL", key: "sol", label: "Solana (SOL)", s: solS },
-        { bot: "BASE", key: "base", label: "Base (ETH)", s: evmS },
-        { bot: "BNB", key: "bnb", label: "BNB", s: bnbS },
         { bot: "EVA", key: "eva", label: "EVA", s: evaS },
     ];
 

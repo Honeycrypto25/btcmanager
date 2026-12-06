@@ -31,8 +31,6 @@ import {
     Target,
     Layers,
     Coins,
-    Hexagon,
-    Diamond,
     Repeat,
     ArrowLeftRight,
     Sparkles,
@@ -96,22 +94,6 @@ const navEntries: NavEntry[] = [
             { name: 'Plan pe scădere', href: '/solana/ladder', icon: Layers },
             { name: 'Eva (DCA)', href: '/solana/eva', icon: Sparkles },
             { name: 'Eva Statistici', href: '/solana/eva/stats', icon: BarChart3 },
-        ],
-    },
-    {
-        section: 'Base (ETH)',
-        sectionKey: 'base',
-        items: [
-            { name: 'DCA automat', href: '/base', icon: Hexagon },
-            { name: 'Statistici', href: '/base/stats', icon: BarChart3 },
-        ],
-    },
-    {
-        section: 'BNB Chain',
-        sectionKey: 'bnb',
-        items: [
-            { name: 'DCA automat', href: '/bnb', icon: Diamond },
-            { name: 'Statistici', href: '/bnb/stats', icon: BarChart3 },
         ],
     },
     {

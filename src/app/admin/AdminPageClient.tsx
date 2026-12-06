@@ -81,8 +81,6 @@ const SECTION_OPTIONS: { key: string; label: string }[] = [
     { key: 't212', label: 'Trading 212' },
     { key: 'investments', label: 'Investiții (Vanguard, Goals)' },
     { key: 'solana', label: 'Solana DCA' },
-    { key: 'base', label: 'Base (ETH) DCA' },
-    { key: 'bnb', label: 'BNB Chain DCA' },
     { key: 'geod', label: 'GEODNET Reverse-DCA' },
     { key: 'myst', label: 'MYST Reverse-DCA' },
     { key: 'selfEmployed', label: 'Self Employed / Taxe' },
@@ -91,20 +89,12 @@ const SECTION_OPTIONS: { key: string; label: string }[] = [
 
 const CHAIN_COLORS: Record<string, string> = {
     'Solana': '#9945FF',
-    'Base (ETH)': '#0052FF',
-    'BNB Chain': '#F0B90B',
 };
 
 const EMAIL_TRIGGERS: { label: string; description: string; color: string }[] = [
     { label: 'Ordin plasat — Solana', description: 'Trimis după ce ordinul limit de vânzare e plasat (nu la simpla cumpărare).', color: CHAIN_COLORS['Solana'] },
     { label: 'Ordin finalizat — Solana', description: 'Trimis când ordinul limit se umple (fill).', color: CHAIN_COLORS['Solana'] },
     { label: 'Retragere — Solana', description: 'Trimis la fiecare sweep către cold wallet.', color: CHAIN_COLORS['Solana'] },
-    { label: 'Ordin plasat — Base (ETH)', description: 'Trimis după ce ordinul limit de vânzare e plasat.', color: CHAIN_COLORS['Base (ETH)'] },
-    { label: 'Ordin finalizat — Base (ETH)', description: 'Trimis când ordinul limit se umple (fill).', color: CHAIN_COLORS['Base (ETH)'] },
-    { label: 'Retragere — Base (ETH)', description: 'Trimis la fiecare sweep către cold wallet.', color: CHAIN_COLORS['Base (ETH)'] },
-    { label: 'Ordin plasat — BNB Chain', description: 'Trimis după ce ordinul limit de vânzare e plasat.', color: CHAIN_COLORS['BNB Chain'] },
-    { label: 'Ordin finalizat — BNB Chain', description: 'Trimis când ordinul limit se umple (fill).', color: CHAIN_COLORS['BNB Chain'] },
-    { label: 'Retragere — BNB Chain', description: 'Trimis la fiecare sweep către cold wallet.', color: CHAIN_COLORS['BNB Chain'] },
     { label: 'Raport săptămânal', description: 'Rezumat portofoliu, luni dimineața.', color: '#8A8F98' },
     { label: 'Raport lunar', description: 'Recapitulare lunară, pe 1 ale lunii.', color: '#8A8F98' },
 ];

@@ -1,4 +1,6 @@
 export const dynamic = "force-dynamic";
+// Server actions from this page (run now, add plan) place many orders in a row.
+export const maxDuration = 300;
 
 import { requireSectionAccess } from "@/lib/permissions";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";

@@ -21,14 +21,6 @@
       "schedule": "0 9 * * *"
     },
     {
-      "path": "/api/cron/base-dca",
-      "schedule": "10 9 * * *"
-    },
-    {
-      "path": "/api/cron/bnb-dca",
-      "schedule": "20 9 * * *"
-    },
-    {
       "path": "/api/cron/polygon-dca",
       "schedule": "30 9 * * *"
     },

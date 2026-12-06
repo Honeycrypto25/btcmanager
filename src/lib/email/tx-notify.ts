@@ -41,12 +41,10 @@ const COLORS = {
 const FONT_DISPLAY = "'Space Grotesk', Helvetica, Arial, sans-serif";
 const FONT_BODY = "Helvetica, Arial, sans-serif";
 
-export type ChainName = "Solana" | "Base (ETH)" | "BNB Chain" | "Polygon";
+export type ChainName = "Solana" | "Polygon";
 
 const CHAIN_COLOR: Record<ChainName, { fg: string; soft: string }> = {
     "Solana": { fg: COLORS.solana, soft: COLORS.solanaSoft },
-    "Base (ETH)": { fg: COLORS.base, soft: COLORS.baseSoft },
-    "BNB Chain": { fg: COLORS.bnb, soft: COLORS.bnbSoft },
     "Polygon": { fg: COLORS.polygon, soft: COLORS.polygonSoft },
 };
 

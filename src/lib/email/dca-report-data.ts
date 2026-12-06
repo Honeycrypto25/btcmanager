@@ -1,11 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { getSolPriceUsd, getTokenPriceUsd } from "@/lib/solana/jupiter";
-import { getWethPriceUsd } from "@/lib/evm/oneinch";
 import { loadBotKeypair, getUsdcBalance as getSolanaUsdcBalance } from "@/lib/solana/wallet";
-import { loadBotWallet, getUsdcBalance as getEvmUsdcBalance } from "@/lib/evm/wallet";
-import { getBnbPriceUsd } from "@/lib/bnb/oneinch";
-import { loadBotWallet as loadBnbBotWallet, getUsdtBalance as getBnbUsdtBalance } from "@/lib/bnb/wallet";
 import { EVA_MINT } from "@/lib/solana/constants";
 
 export interface DcaReportAsset {
@@ -72,87 +68,6 @@ export async function getSolanaDcaReportData(): Promise<DcaReportAsset | null> {
         daysOfFuel,
     };
 }
-
-export async function getEvmDcaReportData(): Promise<DcaReportAsset | null> {
-    const settings = await db.evmSettings.findFirst();
-    if (!settings) return null;
-
-    const lots = await db.evmLot.findMany();
-    let totalInvestedUsd = 0;
-    let totalRealizedPnlUsd = 0;
-    let wethHeld = 0;
-    for (const lot of lots) {
-        if (lot.status === "FAILED") continue;
-        totalInvestedUsd += Number(lot.buyAmountUsd);
-        wethHeld += Number(lot.wethRemaining);
-        if (lot.status === "FILLED") totalRealizedPnlUsd += Number(lot.realizedPnlUsd ?? 0);
-    }
-
-    const wethPriceUsd = await getWethPriceUsd().catch(() => null);
-
-    let daysOfFuel: number | null = null;
-    try {
-        const wallet = loadBotWallet();
-        const usdcBalance = await getEvmUsdcBalance(await wallet.getAddress());
-        const buyAmountUsd = Number(settings.buyAmountUsd);
-        if (buyAmountUsd > 0) {
-            daysOfFuel = Math.floor(usdcBalance / buyAmountUsd) * (settings.intervalHours / 24);
-        }
-    } catch {
-        // BASE_PRIVATE_KEY not set, or RPC unreachable — omit the fuel line rather than fail the whole report.
-    }
-
-    return {
-        label: "Base DCA",
-        heldAmount: wethHeld,
-        heldUnit: "WETH",
-        heldValueUsd: wethPriceUsd !== null ? wethHeld * wethPriceUsd : null,
-        totalInvestedUsd,
-        totalRealizedPnlUsd,
-        daysOfFuel,
-    };
-}
-
-export async function getBnbDcaReportData(): Promise<DcaReportAsset | null> {
-    const settings = await db.bnbSettings.findFirst();
-    if (!settings) return null;
-
-    const lots = await db.bnbLot.findMany();
-    let totalInvestedUsd = 0;
-    let totalRealizedPnlUsd = 0;
-    let bnbHeld = 0;
-    for (const lot of lots) {
-        if (lot.status === "FAILED") continue;
-        totalInvestedUsd += Number(lot.buyAmountUsd);
-        bnbHeld += Number(lot.bnbRemaining);
-        if (lot.status === "FILLED") totalRealizedPnlUsd += Number(lot.realizedPnlUsd ?? 0);
-    }
-
-    const bnbPriceUsd = await getBnbPriceUsd().catch(() => null);
-
-    let daysOfFuel: number | null = null;
-    try {
-        const wallet = loadBnbBotWallet();
-        const usdtBalance = await getBnbUsdtBalance(await wallet.getAddress());
-        const buyAmountUsd = Number(settings.buyAmountUsd);
-        if (buyAmountUsd > 0) {
-            daysOfFuel = Math.floor(usdtBalance / buyAmountUsd) * (settings.intervalHours / 24);
-        }
-    } catch {
-        // BASE_PRIVATE_KEY not set, or RPC unreachable — omit the fuel line rather than fail the whole report.
-    }
-
-    return {
-        label: "BNB Chain DCA",
-        heldAmount: bnbHeld,
-        heldUnit: "WBNB",
-        heldValueUsd: bnbPriceUsd !== null ? bnbHeld * bnbPriceUsd : null,
-        totalInvestedUsd,
-        totalRealizedPnlUsd,
-        daysOfFuel,
-    };
-}
-
 
 /**
  * EVA -- same buy-DCA + take-profit-sell shape as Solana/Base/BNB above

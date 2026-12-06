@@ -11,8 +11,6 @@ import type { ColdAsset, ColdWalletBotCycles, ColdWalletData, ColdWalletSweep } 
 const ASSETS: { key: ColdAsset; chain: string; color: string; decimals: number }[] = [
     { key: "SOL", chain: "Solana", color: "#a970ff", decimals: 4 },
     { key: "EVA", chain: "Solana", color: "#52c98a", decimals: 2 },
-    { key: "WETH", chain: "Base", color: "#4c82ff", decimals: 4 },
-    { key: "WBNB", chain: "BNB Chain", color: "#f0b90b", decimals: 4 },
     { key: "USDC", chain: "Polygon", color: "#e8875f", decimals: 2 },
 ];
 const ASSET_META = Object.fromEntries(ASSETS.map((a) => [a.key, a])) as Record<ColdAsset, (typeof ASSETS)[number]>;
@@ -266,7 +264,7 @@ export function ColdWalletClient({ data }: { data: ColdWalletData }) {
                     <p className="text-[11px] font-medium uppercase tracking-wider text-faint">Crypto boți · Cold wallet</p>
                     <h1 className="font-display text-2xl font-medium text-foreground">Profit trimis în cold wallet</h1>
                     <p className="max-w-xl text-sm text-muted">
-                        Toate retragerile automate și manuale ale boților (Solana, EVA, Base, BNB, Polygon), grupate pe luni și pe ani.
+                        Toate retragerile automate și manuale ale boților (Solana, EVA, Polygon), grupate pe luni și pe ani.
                     </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">

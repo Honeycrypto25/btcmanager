@@ -88,20 +88,10 @@ const CATALOG: { label: string; category: string; note?: string; vars: { key: st
         ],
     },
     {
-        label: "ETH (Base)",
+        label: "Portofel EVM (Polygon)",
         category: CAT_INVEST,
         vars: [
-            { key: "BASE_PRIVATE_KEY", description: "Cheia privată a portofelului bot EVM — reutilizată și de BNB și de Polygon (o cheie EVM merge pe orice chain compatibil).", required: false },
-            { key: "BASE_RPC_URL", description: "Endpoint RPC Base folosit de bot.", required: false },
-            { key: "BASE_SWEEP_DESTINATION", description: "Adresa cold-wallet pentru retragerile lunare de WETH.", required: false },
-        ],
-    },
-    {
-        label: "BNB Chain",
-        category: CAT_INVEST,
-        vars: [
-            { key: "BNB_RPC_URL", description: "Endpoint RPC BNB Chain folosit de bot.", required: false },
-            { key: "BNB_SWEEP_DESTINATION", description: "Adresa cold-wallet pentru retragerile lunare de WBNB.", required: false },
+            { key: "BASE_PRIVATE_KEY", description: "Cheia privată a portofelului bot EVM — folosită acum doar de Polygon (numele variabilei rămâne BASE_PRIVATE_KEY).", required: false },
         ],
     },
     {

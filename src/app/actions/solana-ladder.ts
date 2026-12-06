@@ -9,7 +9,9 @@ import { getSolPriceUsd } from "@/lib/solana/jupiter";
 import { getUsdcBalance } from "@/lib/solana/wallet";
 import { getPriceHistory } from "@/lib/price-history";
 import { cancelAllLadderOrders, runLadderForUser } from "@/lib/solana/ladder";
-import { computeLadder, type LadderLevel } from "@/lib/solana/ladder-levels";
+import { buildGrid, computeLadder, type LadderLevel } from "@/lib/solana/ladder-levels";
+
+const PLAN_COLORS = ["#60a5fa", "#a78bfa", "#f59e0b", "#f472b6", "#22d3ee", "#a3e635"];
 
 async function userIdOf(): Promise<string> {
     const session = await getServerSession(authOptions);
@@ -24,6 +26,11 @@ async function adminUserId(): Promise<string> {
 }
 
 export interface LadderPlanDTO {
+    id: string;
+    number: number;
+    name: string;
+    color: string;
+    status: string; // "ACTIVE" | "CANCELLED"
     enabled: boolean;
     budgetUsd: number;
     floorPriceUsd: number;
@@ -33,13 +40,16 @@ export interface LadderPlanDTO {
     cycle: number;
     reserveUsd: number;
     depositToLend: boolean;
+    createdAt: string;
     lastRunAt: string | null;
     lastRunStatus: string | null;
     lastRunNote: string | null;
+    gridLevels: number; // number of levels in the plan's grid
 }
 
 export interface LadderOrderDTO {
     id: string;
+    planId: string | null;
     cycle: number;
     levelIndex: number;
     status: string;
@@ -58,11 +68,19 @@ export interface LadderOrderDTO {
     depositError: string | null;
 }
 
+export interface LadderPlanView {
+    plan: LadderPlanDTO;
+    levels: LadderLevel[];
+    spentUsd: number;
+    solBought: number;
+    solDeposited: number;
+    openOrders: number;
+}
+
 export interface LadderPageData {
-    plan: LadderPlanDTO | null;
+    plans: LadderPlanView[];
     priceNow: number | null;
     usdcFree: number | null;
-    levels: LadderLevel[];
     orders: LadderOrderDTO[];
     logs: { id: string; level: string; message: string; createdAt: string }[];
     spentUsd: number;
@@ -74,21 +92,21 @@ export interface LadderPageData {
     error: string | null;
 }
 
+const n = (d: unknown) => (d === null || d === undefined ? null : Number(d));
+
 /** Live SOL price for the page's refresh (polled every minute while the page is open). */
 export async function getLadderPrice(): Promise<number | null> {
     await requireSectionAccess("solana");
     return getSolPriceUsd().catch(() => null);
 }
 
-const n = (d: unknown) => (d === null || d === undefined ? null : Number(d));
-
 export async function getLadderPageData(): Promise<LadderPageData> {
     await requireSectionAccess("solana");
     const userId = await userIdOf();
-    const [planRow, orderRows, logRows, settings] = await Promise.all([
-        db.solanaLadderPlan.findUnique({ where: { userId } }),
-        db.solanaLadderOrder.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 300 }),
-        db.solanaLadderLog.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 100 }),
+    const [planRows, orderRows, logRows, settings] = await Promise.all([
+        db.solanaLadderPlan.findMany({ where: { userId }, orderBy: { number: "asc" } }),
+        db.solanaLadderOrder.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 500 }),
+        db.solanaLadderLog.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 150 }),
         db.solanaSettings.findUnique({ where: { userId } }),
     ]);
     const [priceNow, usdcFree] = await Promise.all([
@@ -96,25 +114,10 @@ export async function getLadderPageData(): Promise<LadderPageData> {
         settings ? getUsdcBalance(settings.walletAddress).catch(() => null) : Promise.resolve(null),
     ]);
 
-    const plan: LadderPlanDTO | null = planRow
-        ? {
-              enabled: planRow.enabled,
-              budgetUsd: Number(planRow.budgetUsd),
-              floorPriceUsd: Number(planRow.floorPriceUsd),
-              stepPercent: Number(planRow.stepPercent),
-              skew: Number(planRow.skew),
-              anchorPriceUsd: Number(planRow.anchorPriceUsd),
-              cycle: planRow.cycle,
-              reserveUsd: Number(planRow.reserveUsd),
-              depositToLend: planRow.depositToLend,
-              lastRunAt: planRow.lastRunAt ? planRow.lastRunAt.toISOString() : null,
-              lastRunStatus: planRow.lastRunStatus,
-              lastRunNote: planRow.lastRunNote,
-          }
-        : null;
-
+    const firstPlanId = planRows[0]?.id ?? null;
     const orders: LadderOrderDTO[] = orderRows.map((o) => ({
         id: o.id,
+        planId: o.planId ?? firstPlanId, // rows from before multi-plan belong to the first plan
         cycle: o.cycle,
         levelIndex: o.levelIndex,
         status: o.status,
@@ -133,25 +136,56 @@ export async function getLadderPageData(): Promise<LadderPageData> {
         depositError: o.depositError,
     }));
 
-    const filled = orders.filter((o) => o.status === "FILLED");
-    const spentUsd = filled.reduce((s, o) => s + (o.usdcSpent ?? 0), 0);
-    let levels: LadderLevel[] = [];
-    if (plan && priceNow) {
-        levels = computeLadder({
-            anchor: plan.anchorPriceUsd,
-            floor: plan.floorPriceUsd,
-            stepPercent: plan.stepPercent,
-            skew: plan.skew,
-            budgetRemainingUsd: Math.max(0, plan.budgetUsd - spentUsd),
-            priceNow,
-            doneLevels: new Set(filled.filter((o) => o.cycle === plan.cycle).map((o) => o.levelIndex)),
-        });
-    }
+    const plans: LadderPlanView[] = planRows.map((p) => {
+        const dto: LadderPlanDTO = {
+            id: p.id,
+            number: p.number,
+            name: p.name,
+            color: p.color,
+            status: p.status,
+            enabled: p.enabled,
+            budgetUsd: Number(p.budgetUsd),
+            floorPriceUsd: Number(p.floorPriceUsd),
+            stepPercent: Number(p.stepPercent),
+            skew: Number(p.skew),
+            anchorPriceUsd: Number(p.anchorPriceUsd),
+            cycle: p.cycle,
+            reserveUsd: Number(p.reserveUsd),
+            depositToLend: p.depositToLend,
+            createdAt: p.createdAt.toISOString(),
+            lastRunAt: p.lastRunAt ? p.lastRunAt.toISOString() : null,
+            lastRunStatus: p.lastRunStatus,
+            lastRunNote: p.lastRunNote,
+            gridLevels: buildGrid(Number(p.anchorPriceUsd), Number(p.floorPriceUsd), Number(p.stepPercent), Number(p.skew)).length,
+        };
+        const mine = orders.filter((o) => o.planId === p.id);
+        const filled = mine.filter((o) => o.status === "FILLED");
+        const spentUsd = filled.reduce((s, o) => s + (o.usdcSpent ?? 0), 0);
+        const levels =
+            priceNow && p.status === "ACTIVE"
+                ? computeLadder({
+                      anchor: dto.anchorPriceUsd,
+                      floor: dto.floorPriceUsd,
+                      stepPercent: dto.stepPercent,
+                      skew: dto.skew,
+                      budgetRemainingUsd: Math.max(0, dto.budgetUsd - spentUsd),
+                      priceNow,
+                      doneLevels: new Set<number>(filled.filter((o) => o.cycle === p.cycle).map((o) => o.levelIndex)),
+                  })
+                : [];
+        return {
+            plan: dto,
+            levels,
+            spentUsd,
+            solBought: filled.reduce((s, o) => s + (o.solReceived ?? 0), 0),
+            solDeposited: mine.reduce((s, o) => s + (o.depositedSol ?? 0), 0),
+            openOrders: mine.filter((o) => o.status === "PLACED").length,
+        };
+    });
 
-    // Daily closes from (a bit before) the plan start, at least ~120 days, for the price chart.
+    // Daily closes from (a bit before) the first plan, at least ~120 days, for the price chart.
     const starts = [Date.now() - 120 * 86400_000];
-    if (planRow) starts.push(planRow.createdAt.getTime() - 30 * 86400_000);
-    if (orders.length) starts.push(Math.min(...orders.map((o) => new Date(o.createdAt).getTime())) - 30 * 86400_000);
+    if (planRows.length) starts.push(Math.min(...planRows.map((p) => p.createdAt.getTime())) - 30 * 86400_000);
     const fromDay = new Date(Math.min(...starts)).toISOString().slice(0, 10);
     let daily: { day: string; close: number }[] = [];
     try {
@@ -165,16 +199,15 @@ export async function getLadderPageData(): Promise<LadderPageData> {
     }
 
     return {
-        plan,
+        plans,
         priceNow,
         usdcFree,
-        daily,
-        levels,
         orders,
+        daily,
         logs: logRows.map((l) => ({ id: l.id, level: l.level, message: l.message, createdAt: l.createdAt.toISOString() })),
-        spentUsd,
-        solBought: filled.reduce((s, o) => s + (o.solReceived ?? 0), 0),
-        solDeposited: orders.reduce((s, o) => s + (o.depositedSol ?? 0), 0),
+        spentUsd: plans.reduce((s, p) => s + p.spentUsd, 0),
+        solBought: plans.reduce((s, p) => s + p.solBought, 0),
+        solDeposited: plans.reduce((s, p) => s + p.solDeposited, 0),
         lendConfigured: !!settings && settings.sweepLendVaultId != null && settings.sweepLendPositionId != null && !!process.env.SOLANA_SWEEP_DESTINATION,
         error: null,
     };
@@ -198,12 +231,14 @@ function validate(i: LadderPlanInput) {
     if (!(i.reserveUsd >= 0)) throw new Error("Rezerva nu poate fi negativă.");
 }
 
-/** Saves the plan; the grid is anchored to the current price the first time. Never places orders by itself. */
-export async function saveLadderPlan(input: LadderPlanInput): Promise<{ ok: boolean; message: string }> {
+/**
+ * Saves a plan's settings. With planId = null it creates "Plan 1" (only when there is no plan yet), anchored to
+ * the current price. Never places orders by itself.
+ */
+export async function saveLadderPlan(planId: string | null, input: LadderPlanInput): Promise<{ ok: boolean; message: string }> {
     try {
         const userId = await adminUserId();
         validate(input);
-        const existing = await db.solanaLadderPlan.findUnique({ where: { userId } });
         const data = {
             enabled: input.enabled,
             budgetUsd: input.budgetUsd,
@@ -213,17 +248,61 @@ export async function saveLadderPlan(input: LadderPlanInput): Promise<{ ok: bool
             reserveUsd: input.reserveUsd,
             depositToLend: input.depositToLend,
         };
-        if (existing) {
+        if (planId) {
+            const existing = await db.solanaLadderPlan.findFirst({ where: { id: planId, userId } });
+            if (!existing) throw new Error("Planul nu există.");
+            if (existing.status === "CANCELLED") throw new Error("Planul e anulat; nu mai poate fi modificat.");
             const gridChanged = Number(existing.floorPriceUsd) !== input.floorPriceUsd || Number(existing.stepPercent) !== input.stepPercent || Number(existing.skew) !== input.skew;
-            await db.solanaLadderPlan.update({ where: { userId }, data });
-            await db.solanaLadderLog.create({ data: { userId, message: `Plan salvat (activ: ${input.enabled ? "da" : "nu"}, buget $${input.budgetUsd}, minim $${input.floorPriceUsd}, pas ${input.stepPercent}%, factor ${input.skew}).${gridChanged ? " Grila s-a schimbat — ordinele existente se recalculează la următoarea rulare." : ""}` } });
+            await db.solanaLadderPlan.update({ where: { id: planId }, data });
+            await db.solanaLadderLog.create({ data: { userId, message: `[${existing.name}] Setări salvate (activ: ${input.enabled ? "da" : "nu"}, buget $${input.budgetUsd}, minim $${input.floorPriceUsd}, pas ${input.stepPercent}%, factor ${input.skew}).${gridChanged ? " Grila s-a schimbat — ordinele existente se recalculează la următoarea rulare." : ""}` } });
         } else {
+            const count = await db.solanaLadderPlan.count({ where: { userId } });
+            if (count > 0) throw new Error("Există deja un plan; folosește „Adaugă bani” pentru un plan nou.");
             const price = await getSolPriceUsd();
-            await db.solanaLadderPlan.create({ data: { userId, anchorPriceUsd: price, ...data } });
-            await db.solanaLadderLog.create({ data: { userId, message: `Plan creat, ancorat la $${price.toFixed(2)}.` } });
+            await db.solanaLadderPlan.create({ data: { userId, number: 1, name: "Plan 1", color: PLAN_COLORS[0], anchorPriceUsd: price, ...data } });
+            await db.solanaLadderLog.create({ data: { userId, message: `[Plan 1] Creat, ancorat la $${price.toFixed(2)}.` } });
         }
         revalidatePath("/solana/ladder");
         return { ok: true, message: "Salvat." };
+    } catch (e) {
+        return { ok: false, message: e instanceof Error ? e.message : String(e) };
+    }
+}
+
+/**
+ * "Adaugă bani": creates the next plan (Plan 2, 3, ...) anchored to the CURRENT price, with the first active plan's
+ * step / minimum / factor, so its levels interleave with the existing ones. Starts active and places its orders now.
+ */
+export async function addLadderPlan(input: { budgetUsd: number }): Promise<{ ok: boolean; message: string }> {
+    try {
+        const userId = await adminUserId();
+        if (!(input.budgetUsd >= 5)) throw new Error("Bugetul trebuie să fie de cel puțin $5.");
+        const plans = await db.solanaLadderPlan.findMany({ where: { userId }, orderBy: { number: "asc" } });
+        const base = plans.find((p) => p.status === "ACTIVE") ?? plans[0];
+        if (!base) throw new Error("Creează întâi Planul 1.");
+        const price = await getSolPriceUsd();
+        const number = Math.max(...plans.map((p) => p.number)) + 1;
+        const name = `Plan ${number}`;
+        await db.solanaLadderPlan.create({
+            data: {
+                userId,
+                number,
+                name,
+                color: PLAN_COLORS[(number - 1) % PLAN_COLORS.length],
+                enabled: true,
+                budgetUsd: input.budgetUsd,
+                floorPriceUsd: base.floorPriceUsd,
+                stepPercent: base.stepPercent,
+                skew: base.skew,
+                reserveUsd: base.reserveUsd,
+                depositToLend: base.depositToLend,
+                anchorPriceUsd: price,
+            },
+        });
+        await db.solanaLadderLog.create({ data: { userId, message: `[${name}] Creat: buget $${input.budgetUsd}, ancorat la prețul curent $${price.toFixed(2)}.` } });
+        const r = await runLadderForUser(userId, { origin: "manual" });
+        revalidatePath("/solana/ladder");
+        return { ok: r.ok, message: `${name} creat. ${r.note}` };
     } catch (e) {
         return { ok: false, message: e instanceof Error ? e.message : String(e) };
     }
@@ -240,31 +319,40 @@ export async function runLadderNow(): Promise<{ ok: boolean; message: string }> 
     }
 }
 
-/** Stops the plan and cancels every resting order (USDC returns to the wallet). */
-export async function stopLadder(): Promise<{ ok: boolean; message: string }> {
+/**
+ * Cancels a plan for good: stops it and cancels its resting orders (the USDC returns to the wallet). Executed
+ * purchases and their collateral deposits are kept. `confirmName` must equal the plan's name (second safety step).
+ */
+export async function cancelLadderPlan(planId: string, confirmName: string): Promise<{ ok: boolean; message: string }> {
     try {
         const userId = await adminUserId();
-        await db.solanaLadderPlan.updateMany({ where: { userId }, data: { enabled: false } });
-        const r = await cancelAllLadderOrders(userId, "plan oprit");
-        await db.solanaLadderLog.create({ data: { userId, message: `Plan oprit: ${r.cancelled} ordine anulate${r.failed ? `, ${r.failed} nu au putut fi anulate` : ""}.` } });
+        const plan = await db.solanaLadderPlan.findFirst({ where: { id: planId, userId } });
+        if (!plan) throw new Error("Planul nu există.");
+        if (plan.status === "CANCELLED") throw new Error("Planul e deja anulat.");
+        if (confirmName.trim().toLowerCase() !== plan.name.toLowerCase()) throw new Error(`Confirmarea nu corespunde: scrie exact „${plan.name}”.`);
+        await db.solanaLadderPlan.update({ where: { id: planId }, data: { enabled: false } });
+        const r = await cancelAllLadderOrders(userId, "plan anulat", planId);
+        if (r.failed === 0) await db.solanaLadderPlan.update({ where: { id: planId }, data: { status: "CANCELLED" } });
+        await db.solanaLadderLog.create({ data: { userId, message: `[${plan.name}] ${r.failed === 0 ? "Plan anulat" : "Anulare parțială"}: ${r.cancelled} ordine anulate${r.failed ? `, ${r.failed} nu au putut fi anulate (planul rămâne oprit; încearcă din nou)` : ""}.` } });
         revalidatePath("/solana/ladder");
-        return { ok: r.failed === 0, message: `${r.cancelled} ordine anulate${r.failed ? `, ${r.failed} eșuate` : ""}.` };
+        return { ok: r.failed === 0, message: `${r.cancelled} ordine anulate${r.failed ? `, ${r.failed} eșuate — apasă din nou` : ""}.` };
     } catch (e) {
         return { ok: false, message: e instanceof Error ? e.message : String(e) };
     }
 }
 
-/** Rebuilds the grid from today's price: cancels resting orders, starts a new cycle. Filled history and spent budget are kept. */
-export async function reanchorLadder(): Promise<{ ok: boolean; message: string }> {
+/** Rebuilds one plan's grid from today's price: cancels its resting orders, starts a new cycle. History and spent budget are kept. */
+export async function reanchorLadder(planId: string): Promise<{ ok: boolean; message: string }> {
     try {
         const userId = await adminUserId();
-        const plan = await db.solanaLadderPlan.findUnique({ where: { userId } });
-        if (!plan) throw new Error("Nu există plan.");
+        const plan = await db.solanaLadderPlan.findFirst({ where: { id: planId, userId } });
+        if (!plan) throw new Error("Planul nu există.");
+        if (plan.status === "CANCELLED") throw new Error("Planul e anulat.");
         const price = await getSolPriceUsd();
-        const r = await cancelAllLadderOrders(userId, "re-ancorare");
+        const r = await cancelAllLadderOrders(userId, "re-ancorare", planId);
         if (r.failed > 0) throw new Error(`${r.failed} ordine nu au putut fi anulate; nu schimb grila.`);
-        await db.solanaLadderPlan.update({ where: { userId }, data: { anchorPriceUsd: price, cycle: { increment: 1 } } });
-        await db.solanaLadderLog.create({ data: { userId, message: `Grilă re-ancorată la $${price.toFixed(2)} (ciclul ${plan.cycle + 1}).` } });
+        await db.solanaLadderPlan.update({ where: { id: planId }, data: { anchorPriceUsd: price, cycle: { increment: 1 } } });
+        await db.solanaLadderLog.create({ data: { userId, message: `[${plan.name}] Grilă re-ancorată la $${price.toFixed(2)} (ciclul ${plan.cycle + 1}).` } });
         revalidatePath("/solana/ladder");
         return { ok: true, message: `Ancorat la $${price.toFixed(2)}. Apasă „Rulează acum” ca să plasezi ordinele.` };
     } catch (e) {

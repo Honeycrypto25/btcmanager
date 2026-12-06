@@ -100,8 +100,18 @@ export async function runSolanaSweepForUser(userId: string, force = false, opts:
     const balanceLamports = await connection.getBalance(keypair.publicKey, "confirmed");
     const balanceSol = Number(balanceLamports) / LAMPORTS_PER_SOL;
 
+    // SOL bought by the ladder plan that is still waiting to be deposited (below the 0.1 SOL minimum, or being
+    // retried) belongs to the plan: the monthly sweep must not take it, or the plan's deposit would fail later.
+    const ladderHold = Number(
+        (
+            await db.solanaLadderOrder.aggregate({
+                where: { userId, status: "FILLED", depositStatus: { not: "DONE" }, NOT: { depositStatus: "NONE" } },
+                _sum: { solReceived: true },
+            })
+        )._sum.solReceived ?? 0
+    );
     const minBalance = Number(settings.sweepMinBalanceSol);
-    const excess = balanceSol - minBalance;
+    const excess = balanceSol - minBalance - ladderHold;
     // Floor to 2 decimals — never round up, so the wallet never dips below minBalance.
     const excessFloored = Math.floor(excess * 100 + 1e-6) / 100; // + 1e-6: 0.12 − 0.1 is 0.0199999… in floating point, not 0.02
     let amountSol = excessFloored;
