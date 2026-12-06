@@ -596,7 +596,16 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                     <ul className="text-xs space-y-1.5 max-h-96 overflow-y-auto">
                         {runs.map((r) => (
                             <li key={r.id} className={cn("break-words", r.status === "error" ? "text-red-300" : r.status === "warn" ? "text-amber-300" : "text-muted")}>
-                                <span className="text-faint">{format(new Date(r.at), "dd.MM HH:mm")}</span> · <span className="text-faint">{r.kind === "DAILY" ? "zilnic" : "sync"}</span> · {r.message ?? "ok"}
+                                {(() => {
+                                    const m = (r.message ?? "ok").match(/^\[(automat|manual|extern)\] (.*)$/s);
+                                    const how = r.kind === "DAILY" ? "zilnic" : m ? m[1] : "sync";
+                                    return (
+                                        <>
+                                            <span className="text-faint">{format(new Date(r.at), "dd.MM HH:mm")}</span> ·{" "}
+                                            <span className={cn("rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide", how === "manual" ? "bg-sky-500/15 text-sky-300" : how === "automat" ? "bg-emerald-500/15 text-emerald-300" : "bg-white/10 text-faint")}>{how}</span> · {m ? m[2] : r.message ?? "ok"}
+                                        </>
+                                    );
+                                })()}
                             </li>
                         ))}
                     </ul>

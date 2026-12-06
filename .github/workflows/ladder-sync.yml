@@ -23,10 +23,12 @@ jobs:
         env:
           APP_URL: ${{ secrets.APP_URL }}
           CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          # schedule = automat, workflow_dispatch = manual; shown in the app's "Rulări" tab.
+          TRIGGER: ${{ github.event_name }}
         run: |
           if [ -z "$APP_URL" ] || [ -z "$CRON_SECRET" ]; then
             echo "APP_URL or CRON_SECRET secret is missing"; exit 1
           fi
           curl --fail --silent --show-error --max-time 110 \
             -H "Authorization: Bearer $CRON_SECRET" \
-            "$APP_URL/api/cron/solana-ladder-sync"
+            "$APP_URL/api/cron/solana-ladder-sync?trigger=$TRIGGER"

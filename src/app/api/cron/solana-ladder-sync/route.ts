@@ -18,7 +18,10 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    const results = await syncLadderForAllUsers();
+    // Who started this run: GitHub passes its event name (schedule / workflow_dispatch); anything else = external.
+    const t = req.nextUrl.searchParams.get("trigger");
+    const trigger = t === "schedule" ? "automat" : t === "workflow_dispatch" ? "manual" : "extern";
+    const results = await syncLadderForAllUsers(trigger);
     if (results.some((r) => r.filled > 0 || r.deposit !== null)) expirePageCache();
     return NextResponse.json({ results });
 }

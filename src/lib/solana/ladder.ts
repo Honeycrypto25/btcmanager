@@ -358,7 +358,7 @@ async function recordRun(userId: string, bot: (typeof LADDER_RUN_BOTS)[number], 
     }
 }
 
-export async function syncLadderForAllUsers(): Promise<{ userId: string; filled: number; deposit: string | null }[]> {
+export async function syncLadderForAllUsers(trigger: "automat" | "manual" | "extern" = "extern"): Promise<{ userId: string; filled: number; deposit: string | null }[]> {
     const rows = await db.solanaLadderPlan.findMany({ select: { userId: true } });
     const users = [...new Set(rows.map((r) => r.userId))];
     const out: { userId: string; filled: number; deposit: string | null }[] = [];
@@ -380,12 +380,12 @@ export async function syncLadderForAllUsers(): Promise<{ userId: string; filled:
                 userId,
                 "LADDER_SYNC",
                 failedDeposit ? "warn" : "ok",
-                `${open} ordine deschise · ${filled} execuții noi · ${dep ? `depunere: ${dep}` : "nicio depunere de făcut"}`,
+                `[${trigger}] ${open} ordine deschise · ${filled} execuții noi · ${dep ? `depunere: ${dep}` : "nicio depunere de făcut"}`,
             );
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
             out.push({ userId, filled: 0, deposit: msg });
-            await recordRun(userId, "LADDER_SYNC", "error", msg);
+            await recordRun(userId, "LADDER_SYNC", "error", `[${trigger}] ${msg}`);
         }
     }
     return out;
