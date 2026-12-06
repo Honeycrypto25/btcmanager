@@ -556,6 +556,12 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                         <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={onlyDeposits} onChange={(e) => setOnlyDeposits(e.target.checked)} className="h-3.5 w-3.5 accent-primary" />Doar depunerile în colateral</label>
                     )}
                 </div>
+                {logTab === "runs" && (
+                    <a href="https://github.com/Honeycrypto25/btcmanager/actions/workflows/ladder-sync.yml" target="_blank" rel="noopener noreferrer" className="inline-block mb-3">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src="https://github.com/Honeycrypto25/btcmanager/actions/workflows/ladder-sync.yml/badge.svg" alt="Solana ladder sync" height={20} />
+                    </a>
+                )}
                 {logTab === "journal" ? (
                     visibleLogs.length === 0 ? (
                         <p className="text-sm text-faint">Nicio înregistrare.</p>
