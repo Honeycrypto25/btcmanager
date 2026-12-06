@@ -1,6 +1,6 @@
 import { db } from './db';
+import { esploraGet } from './btc-esplora';
 
-const MEMPOOL_URL = 'https://mempool.space/api';
 const BINANCE_URL = 'https://api.binance.com/api/v3';
 const MEMPOOL_PAGE_LIMIT = 40;
 const BLOCKCHAIN_INFO_LIMIT = 100;
@@ -52,23 +52,18 @@ function mapMempoolTransactions(txs: any[], address: string): WalletTx[] {
 
 export async function fetchMempoolTransactions(address: string): Promise<WalletTx[]> {
     const allTxs: any[] = [];
-    let endpoint = `${MEMPOOL_URL}/address/${address}/txs`;
+    let endpoint = `/address/${address}/txs`;
 
     try {
         for (let page = 0; page < MEMPOOL_PAGE_LIMIT; page += 1) {
-            const res = await fetch(endpoint, { cache: 'no-store' });
-            if (!res.ok) {
-                throw new Error(`mempool.space returned ${res.status}`);
-            }
-
-            const txs = await res.json();
+            const txs = await esploraGet<any[]>(endpoint);
             if (!Array.isArray(txs) || txs.length === 0) break;
 
             allTxs.push(...txs);
             const confirmed = txs.filter((tx: any) => tx.status?.confirmed);
             if (confirmed.length < 25) break;
 
-            endpoint = `${MEMPOOL_URL}/address/${address}/txs/chain/${confirmed[confirmed.length - 1].txid}`;
+            endpoint = `/address/${address}/txs/chain/${confirmed[confirmed.length - 1].txid}`;
         }
 
         return mapMempoolTransactions(allTxs, address);

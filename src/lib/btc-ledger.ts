@@ -1,6 +1,7 @@
 import { db } from "./db";
 import { deriveAddress, parseExtendedPublicKey, type ParsedXpub, type ScriptType } from "./btc-xpub";
 import { getPriceHistory, getCurrentBtcPrice, syncWallet } from "./btc";
+import { esploraGet } from "./btc-esplora";
 
 /**
  * Sync for Ledger accounts (xpub/ypub/zpub) and plain addresses together.
@@ -14,7 +15,6 @@ import { getPriceHistory, getCurrentBtcPrice, syncWallet } from "./btc";
  *    BitcoinTransaction stays "external incoming only" (what the BTC pages already calculate from).
  */
 
-const MEMPOOL = "https://mempool.space/api";
 const GAP_LIMIT = 20;
 const BATCH = 10;
 const MAX_INDEX = 400;
@@ -33,23 +33,7 @@ interface AddrStats {
     mempool_stats: { funded_txo_sum: number; spent_txo_sum: number; tx_count: number };
 }
 
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-async function mempoolGet<T>(path: string): Promise<T> {
-    let lastErr: unknown;
-    for (let attempt = 0; attempt < 4; attempt++) {
-        try {
-            const res = await fetch(`${MEMPOOL}${path}`, { cache: "no-store" });
-            if (res.ok) return (await res.json()) as T;
-            if (res.status !== 429 && res.status < 500) throw new Error(`mempool.space ${res.status} for ${path}`);
-            lastErr = new Error(`mempool.space ${res.status}`);
-        } catch (e) {
-            lastErr = e;
-        }
-        await sleep(500 * 3 ** attempt);
-    }
-    throw lastErr instanceof Error ? lastErr : new Error("mempool.space request failed");
-}
+const mempoolGet = esploraGet;
 
 async function pool<T, R>(items: T[], n: number, fn: (item: T) => Promise<R>): Promise<R[]> {
     const out: R[] = new Array(items.length);
@@ -200,7 +184,7 @@ export async function syncAllBitcoinWallets(): Promise<BtcSyncResult[]> {
                     }
                     if (found.length === 0) {
                         scan = { addresses: new Set(), txs: new Map(), balanceSats: 0, usedCount: 0 };
-                        await db.bitcoinWallet.update({ where: { id: w.id }, data: { scriptType: "auto" } });
+                        await db.bitcoinWallet.updateMany({ where: { id: w.id }, data: { scriptType: "auto" } });
                     } else {
                         scan = {
                             addresses: new Set(found.flatMap((f) => [...f.scan.addresses])),
@@ -208,7 +192,7 @@ export async function syncAllBitcoinWallets(): Promise<BtcSyncResult[]> {
                             balanceSats: found.reduce((s, f) => s + f.scan.balanceSats, 0),
                             usedCount: found.reduce((s, f) => s + f.scan.usedCount, 0),
                         };
-                        await db.bitcoinWallet.update({ where: { id: w.id }, data: { scriptType: found[0].type } });
+                        await db.bitcoinWallet.updateMany({ where: { id: w.id }, data: { scriptType: found[0].type } });
                     }
                 } else {
                     scan = await scanXpub({ root: parsed.root, type: (w.scriptType as ScriptType) || parsed.type });
@@ -219,7 +203,7 @@ export async function syncAllBitcoinWallets(): Promise<BtcSyncResult[]> {
             scans.set(w.id, scan);
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            await db.bitcoinWallet.update({ where: { id: w.id }, data: { lastSyncNote: `Eroare: ${msg}`.slice(0, 500) } });
+            await db.bitcoinWallet.updateMany({ where: { id: w.id }, data: { lastSyncNote: `Eroare: ${msg}`.slice(0, 500) } });
             results.push({ walletId: w.id, walletName: w.name, ok: false, note: msg, newMovements: 0, balanceBtc: null });
         }
     }
@@ -281,11 +265,11 @@ export async function syncAllBitcoinWallets(): Promise<BtcSyncResult[]> {
             const note = scan.usedCount === 0 && w.kind === "XPUB"
                 ? "Nicio activitate găsită pe acest cont (verifică cheia; conturile Taproot nu sunt suportate)"
                 : `${scan.usedCount} adrese cu activitate · ${scan.txs.size} tranzacții${created ? ` · ${created} mișcări noi` : ""}`;
-            await db.bitcoinWallet.update({ where: { id: w.id }, data: { balanceBtc, usedAddresses: scan.usedCount, lastSyncedAt: now, lastSyncNote: note } });
+            await db.bitcoinWallet.updateMany({ where: { id: w.id }, data: { balanceBtc, usedAddresses: scan.usedCount, lastSyncedAt: now, lastSyncNote: note } });
             results.push({ walletId: w.id, walletName: w.name, ok: true, note, newMovements: created, balanceBtc });
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
-            await db.bitcoinWallet.update({ where: { id: w.id }, data: { lastSyncNote: `Eroare: ${msg}`.slice(0, 500) } }).catch(() => undefined);
+            await db.bitcoinWallet.updateMany({ where: { id: w.id }, data: { lastSyncNote: `Eroare: ${msg}`.slice(0, 500) } }).catch(() => undefined);
             results.push({ walletId: w.id, walletName: w.name, ok: false, note: msg, newMovements: 0, balanceBtc: null });
         }
     }
