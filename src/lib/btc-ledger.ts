@@ -1,5 +1,5 @@
 import { db } from "./db";
-import { deriveAddress, parseExtendedPublicKey, type ParsedXpub } from "./btc-xpub";
+import { deriveAddress, parseExtendedPublicKey, type ParsedXpub, type ScriptType } from "./btc-xpub";
 import { getPriceHistory, getCurrentBtcPrice, syncWallet } from "./btc";
 
 /**
@@ -186,7 +186,36 @@ export async function syncAllBitcoinWallets(): Promise<BtcSyncResult[]> {
     // Phase 1: scan every wallet (sequentially, to stay friendly with the public API).
     for (const w of wallets) {
         try {
-            const scan = w.kind === "XPUB" ? await scanXpub(parseExtendedPublicKey(w.address)) : await scanSingle(w.address);
+            let scan: Scan;
+            if (w.kind === "XPUB") {
+                const parsed = parseExtendedPublicKey(w.address);
+                // Ledger Live shows an "xpub" for every account type, so the address type (legacy / SegWit / native
+                // SegWit) is unknown: try all three until one shows activity, then remember it.
+                const autoDetect = w.address.startsWith("xpub") && (!w.scriptType || w.scriptType === "auto" || !w.usedAddresses);
+                if (autoDetect) {
+                    const found: { type: ScriptType; scan: Scan }[] = [];
+                    for (const type of ["p2wpkh", "p2sh-p2wpkh", "p2pkh"] as ScriptType[]) {
+                        const s = await scanXpub({ root: parsed.root, type });
+                        if (s.usedCount > 0) found.push({ type, scan: s });
+                    }
+                    if (found.length === 0) {
+                        scan = { addresses: new Set(), txs: new Map(), balanceSats: 0, usedCount: 0 };
+                        await db.bitcoinWallet.update({ where: { id: w.id }, data: { scriptType: "auto" } });
+                    } else {
+                        scan = {
+                            addresses: new Set(found.flatMap((f) => [...f.scan.addresses])),
+                            txs: new Map(found.flatMap((f) => [...f.scan.txs])),
+                            balanceSats: found.reduce((s, f) => s + f.scan.balanceSats, 0),
+                            usedCount: found.reduce((s, f) => s + f.scan.usedCount, 0),
+                        };
+                        await db.bitcoinWallet.update({ where: { id: w.id }, data: { scriptType: found[0].type } });
+                    }
+                } else {
+                    scan = await scanXpub({ root: parsed.root, type: (w.scriptType as ScriptType) || parsed.type });
+                }
+            } else {
+                scan = await scanSingle(w.address);
+            }
             scans.set(w.id, scan);
         } catch (e) {
             const msg = e instanceof Error ? e.message : String(e);
@@ -249,7 +278,9 @@ export async function syncAllBitcoinWallets(): Promise<BtcSyncResult[]> {
             }
 
             const balanceBtc = scan.balanceSats / SATS;
-            const note = `${scan.usedCount} adrese cu activitate · ${scan.txs.size} tranzacții${created ? ` · ${created} mișcări noi` : ""}`;
+            const note = scan.usedCount === 0 && w.kind === "XPUB"
+                ? "Nicio activitate găsită pe acest cont (verifică cheia; conturile Taproot nu sunt suportate)"
+                : `${scan.usedCount} adrese cu activitate · ${scan.txs.size} tranzacții${created ? ` · ${created} mișcări noi` : ""}`;
             await db.bitcoinWallet.update({ where: { id: w.id }, data: { balanceBtc, usedAddresses: scan.usedCount, lastSyncedAt: now, lastSyncNote: note } });
             results.push({ walletId: w.id, walletName: w.name, ok: true, note, newMovements: created, balanceBtc });
         } catch (e) {

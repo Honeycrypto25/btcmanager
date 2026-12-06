@@ -65,7 +65,8 @@ export async function POST(req: NextRequest) {
             } catch (e) {
                 return NextResponse.json({ error: e instanceof Error ? e.message : "Cheie publică invalidă" }, { status: 400 });
             }
-            data = { name, address: normalizedAddress, kind: "XPUB", scriptType: parsed.type };
+            // An "xpub" does not tell which address type the Ledger account uses; the sync detects it.
+            data = { name, address: normalizedAddress, kind: "XPUB", scriptType: normalizedAddress.startsWith("xpub") ? "auto" : parsed.type };
         } else if (/^[xyztuv]prv/i.test(normalizedAddress) || normalizedAddress.split(/\s+/).length >= 12) {
             return NextResponse.json({ error: "Ai introdus o cheie privată sau un seed. Nu face asta niciodată: folosește doar cheia PUBLICĂ (xpub/zpub)." }, { status: 400 });
         } else if (!isValidBitcoinAddress(normalizedAddress)) {
