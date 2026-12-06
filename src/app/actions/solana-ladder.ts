@@ -83,6 +83,8 @@ export interface LadderPageData {
     usdcFree: number | null;
     orders: LadderOrderDTO[];
     logs: { id: string; level: string; message: string; createdAt: string }[];
+    /** Latest sync (GitHub trigger, every 30 min) and daily-cron runs. */
+    runs: { id: string; kind: "SYNC" | "DAILY"; status: string; message: string | null; at: string }[];
     spentUsd: number;
     solBought: number;
     solDeposited: number;
@@ -103,10 +105,11 @@ export async function getLadderPrice(): Promise<number | null> {
 export async function getLadderPageData(): Promise<LadderPageData> {
     await requireSectionAccess("solana");
     const userId = await userIdOf();
-    const [planRows, orderRows, logRows, settings] = await Promise.all([
+    const [planRows, orderRows, logRows, runRows, settings] = await Promise.all([
         db.solanaLadderPlan.findMany({ where: { userId }, orderBy: { number: "asc" } }),
         db.solanaLadderOrder.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 500 }),
         db.solanaLadderLog.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, take: 150 }),
+        db.botRun.findMany({ where: { userId, bot: { in: ["LADDER_SYNC", "LADDER_DAILY"] } }, orderBy: { runAt: "desc" }, take: 100 }),
         db.solanaSettings.findUnique({ where: { userId } }),
     ]);
     const [priceNow, usdcFree] = await Promise.all([
@@ -204,6 +207,7 @@ export async function getLadderPageData(): Promise<LadderPageData> {
         usdcFree,
         orders,
         daily,
+        runs: runRows.map((r) => ({ id: r.id, kind: r.bot === "LADDER_DAILY" ? ("DAILY" as const) : ("SYNC" as const), status: r.status, message: r.message, at: r.runAt.toISOString() })),
         logs: logRows.map((l) => ({ id: l.id, level: l.level, message: l.message, createdAt: l.createdAt.toISOString() })),
         spentUsd: plans.reduce((s, p) => s + p.spentUsd, 0),
         solBought: plans.reduce((s, p) => s + p.solBought, 0),

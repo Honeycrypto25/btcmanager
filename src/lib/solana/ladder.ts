@@ -344,6 +344,20 @@ export async function runLadderForUser(userId: string, opts: { origin?: "auto" |
  * Light sync for a frequent external trigger (GitHub Actions): settles executed orders and deposits their SOL as
  * collateral. It never places or cancels orders and writes no log when there is nothing to do.
  */
+/** Run history shown on the ladder page ("Rulări"): one BotRun row per sync / daily run. Best-effort, never throws. */
+export const LADDER_RUN_BOTS = ["LADDER_SYNC", "LADDER_DAILY"] as const;
+async function recordRun(userId: string, bot: (typeof LADDER_RUN_BOTS)[number], status: "ok" | "warn" | "error", message: string): Promise<void> {
+    try {
+        await db.botRun.create({ data: { userId, bot, status, message: message.slice(0, 500) } });
+        if (bot === "LADDER_SYNC") {
+            // 48 runs a day: keep only the last 7 days of sync rows.
+            await db.botRun.deleteMany({ where: { userId, bot, runAt: { lt: new Date(Date.now() - 7 * 86400_000) } } });
+        }
+    } catch (e) {
+        console.error("ladder recordRun failed", e);
+    }
+}
+
 export async function syncLadderForAllUsers(): Promise<{ userId: string; filled: number; deposit: string | null }[]> {
     const rows = await db.solanaLadderPlan.findMany({ select: { userId: true } });
     const users = [...new Set(rows.map((r) => r.userId))];
@@ -360,8 +374,18 @@ export async function syncLadderForAllUsers(): Promise<{ userId: string; filled:
             for (const plan of plans) filled += (await reconcile(userId, plan, settings.walletAddress)).filled;
             const dep = plans.some((p) => p.depositToLend) ? await depositPending(userId, settings.walletAddress) : null;
             out.push({ userId, filled, deposit: dep });
+            const open = await db.solanaLadderOrder.count({ where: { userId, status: "PLACED" } });
+            const failedDeposit = dep !== null && /eșu|eroare|error|fail/i.test(dep);
+            await recordRun(
+                userId,
+                "LADDER_SYNC",
+                failedDeposit ? "warn" : "ok",
+                `${open} ordine deschise · ${filled} execuții noi · ${dep ? `depunere: ${dep}` : "nicio depunere de făcut"}`,
+            );
         } catch (e) {
-            out.push({ userId, filled: 0, deposit: e instanceof Error ? e.message : String(e) });
+            const msg = e instanceof Error ? e.message : String(e);
+            out.push({ userId, filled: 0, deposit: msg });
+            await recordRun(userId, "LADDER_SYNC", "error", msg);
         }
     }
     return out;
@@ -371,6 +395,10 @@ export async function runSolanaLadderForAllUsers(): Promise<{ userId: string; ok
     const rows = await db.solanaLadderPlan.findMany({ select: { userId: true } });
     const users = [...new Set(rows.map((r) => r.userId))];
     const out: { userId: string; ok: boolean; note: string }[] = [];
-    for (const userId of users) out.push({ userId, ...(await runLadderForUser(userId, { origin: "auto" })) });
+    for (const userId of users) {
+        const r = await runLadderForUser(userId, { origin: "auto" });
+        out.push({ userId, ...r });
+        await recordRun(userId, "LADDER_DAILY", r.ok ? "ok" : "error", `Recalculare zilnică: ${r.note}`);
+    }
     return out;
 }

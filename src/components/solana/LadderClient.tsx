@@ -23,6 +23,7 @@ const usd = (n: number | null | undefined, d = 2) => (n === null || n === undefi
 const sol = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 4 }));
 const solscan = (sig: string) => `https://solscan.io/tx/${sig}`;
 const GREY = "#6b7280";
+const FOCUS_GREEN = "#22c55e";
 
 type Msg = { ok: boolean; text: string } | null;
 
@@ -75,7 +76,7 @@ function PriceChart({ rows, domain, lines, plans, height }: { rows: PriceRow[]; 
     );
 }
 
-function PlanCard({ view, priceNow, isAdmin, depositConfigured }: { view: LadderPlanView; priceNow: number | null; isAdmin: boolean; depositConfigured: boolean }) {
+function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: { view: LadderPlanView; priceNow: number | null; isAdmin: boolean; depositConfigured: boolean; onOpenChart: () => void }) {
     const { plan } = view;
     const [pending, start] = useTransition();
     const [message, setMessage] = useState<Msg>(null);
@@ -136,6 +137,10 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured }: { view: Ladder
                     Ultima rulare: {format(new Date(plan.lastRunAt), "dd.MM.yyyy HH:mm")} — {plan.lastRunNote}
                 </p>
             )}
+
+            <div>
+                <Button size="sm" variant="secondary" onClick={onOpenChart}><Maximize2 className="h-4 w-4" /> Grafic cu ordinele acestui plan</Button>
+            </div>
 
             {!cancelled && (
                 <>
@@ -235,7 +240,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured }: { view: Ladder
 
 export function LadderClient({ data }: { data: LadderPageData }) {
     const isAdmin = useIsAdmin();
-    const { plans, usdcFree, orders, logs, daily } = data;
+    const { plans, usdcFree, orders, logs, daily, runs } = data;
 
     // Live price: refreshed every minute while the page is open.
     const [priceNow, setPriceNow] = useState<number | null>(data.priceNow);
@@ -262,7 +267,10 @@ export function LadderClient({ data }: { data: LadderPageData }) {
     const [pending, start] = useTransition();
     const [message, setMessage] = useState<Msg>(null);
     const [expanded, setExpanded] = useState(false);
+    // When set, the popup chart highlights this plan (green) and shows the other plans in their own colours.
+    const [focusId, setFocusId] = useState<string | null>(null);
     const [onlyDeposits, setOnlyDeposits] = useState(false);
+    const [logTab, setLogTab] = useState<"journal" | "runs">("journal");
     useEffect(() => {
         if (!expanded) return;
         const onKey = (e: KeyboardEvent) => {
@@ -311,6 +319,11 @@ export function LadderClient({ data }: { data: LadderPageData }) {
         }
         return out;
     }, [plans, orders]);
+
+    // Popup view: the focused plan in green, every other plan in its own colour.
+    const focusPlan = focusId ? plans.find((p) => p.plan.id === focusId) ?? null : null;
+    const modalPlans = useMemo(() => (focusId ? plans.map((v) => (v.plan.id === focusId ? { ...v, plan: { ...v.plan, color: FOCUS_GREEN } } : v)) : plans), [plans, focusId]);
+    const modalLines = useMemo(() => (focusId ? lines.map((l) => (l.key.startsWith(`${focusId}-`) ? { ...l, color: FOCUS_GREEN } : l)) : lines), [lines, focusId]);
 
     const priceRows = useMemo<PriceRow[]>(() => {
         const byDay = new Map<string, PriceRow>();
@@ -413,7 +426,7 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                 <Card className="p-5">
                     <div className="flex items-start justify-between gap-3 mb-1">
                         <h2 className="text-sm font-medium text-foreground">Preț SOL, niveluri și achiziții</h2>
-                        <Button size="sm" variant="ghost" onClick={() => setExpanded(true)}><Maximize2 className="h-4 w-4" /> Mărește</Button>
+                        <Button size="sm" variant="ghost" onClick={() => { setFocusId(null); setExpanded(true); }}><Maximize2 className="h-4 w-4" /> Mărește</Button>
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-faint mb-3">
                         {plans.map((p) => (
@@ -429,15 +442,16 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                 <div className="fixed inset-0 z-50 bg-black/80 p-3 sm:p-8 flex items-center justify-center" onClick={() => setExpanded(false)}>
                     <div className="bg-[#111] border border-white/10 rounded-2xl w-full max-w-6xl p-5" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-between gap-3 mb-3">
-                            <h2 className="text-sm font-medium text-foreground">Preț SOL, niveluri și achiziții</h2>
+                            <h2 className="text-sm font-medium text-foreground">{focusPlan ? `${focusPlan.plan.name}: ordine, niveluri și achiziții` : "Preț SOL, niveluri și achiziții"}</h2>
                             <Button size="sm" variant="ghost" onClick={() => setExpanded(false)}><X className="h-4 w-4" /> Închide</Button>
                         </div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-faint mb-3">
-                            {plans.map((p) => (
-                                <span key={p.plan.id} className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: p.plan.color }} />{p.plan.name}</span>
+                            {modalPlans.map((p) => (
+                                <span key={p.plan.id} className="flex items-center gap-1.5"><span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: p.plan.color }} />{p.plan.name}{p.plan.id === focusId ? " (selectat)" : ""}{p.plan.status === "CANCELLED" ? " (anulat)" : ""}</span>
                             ))}
+                            <span>Linie plină = executat · întreruptă = ordin activ · punctată = planificat</span>
                         </div>
-                        <PriceChart rows={priceRows} domain={priceDomain} lines={lines} plans={plans} height={typeof window !== "undefined" ? Math.max(360, Math.min(680, window.innerHeight - 220)) : 520} />
+                        <PriceChart rows={priceRows} domain={priceDomain} lines={modalLines} plans={modalPlans} height={typeof window !== "undefined" ? Math.max(360, Math.min(680, window.innerHeight - 220)) : 520} />
                     </div>
                 </div>
             )}
@@ -529,22 +543,54 @@ export function LadderClient({ data }: { data: LadderPageData }) {
 
             <Card className="p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
-                    <h2 className="text-sm font-medium text-foreground">Jurnal</h2>
-                    <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={onlyDeposits} onChange={(e) => setOnlyDeposits(e.target.checked)} className="h-3.5 w-3.5 accent-primary" />Doar depunerile în colateral</label>
+                    <div className="flex items-center gap-1">
+                        {([["journal", "Jurnal"], ["runs", `Rulări (${runs.length})`]] as const).map(([k, label]) => (
+                            <button key={k} type="button" onClick={() => setLogTab(k)} className={cn("rounded-md px-3 py-1 text-sm", logTab === k ? "bg-white/10 text-foreground font-medium" : "text-muted hover:text-foreground")}>{label}</button>
+                        ))}
+                    </div>
+                    {logTab === "journal" && (
+                        <label className="flex items-center gap-2 text-xs text-muted"><input type="checkbox" checked={onlyDeposits} onChange={(e) => setOnlyDeposits(e.target.checked)} className="h-3.5 w-3.5 accent-primary" />Doar depunerile în colateral</label>
+                    )}
                 </div>
-                {visibleLogs.length === 0 ? (
-                    <p className="text-sm text-faint">Nicio înregistrare.</p>
+                {logTab === "journal" ? (
+                    visibleLogs.length === 0 ? (
+                        <p className="text-sm text-faint">Nicio înregistrare.</p>
+                    ) : (
+                        <ul className="text-xs space-y-1.5 max-h-96 overflow-y-auto">
+                            {visibleLogs.map((l) => {
+                                const isDeposit = l.message.includes("DEPUNERE ÎN COLATERAL");
+                                return (
+                                    <li key={l.id} className={cn("break-words", isDeposit ? "text-emerald-300" : l.level === "error" ? "text-red-300" : l.level === "warn" ? "text-amber-300" : "text-muted")}>
+                                        <span className="text-faint">{format(new Date(l.createdAt), "dd.MM HH:mm")}</span> · {l.message}
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    )
+                ) : runs.length === 0 ? (
+                    <p className="text-sm text-faint">Nicio rulare încă. Apare după prima rulare a triggerului GitHub (la 30 de minute) sau a cron-ului zilnic.</p>
                 ) : (
-                    <ul className="text-xs space-y-1.5 max-h-96 overflow-y-auto">
-                        {visibleLogs.map((l) => {
-                            const isDeposit = l.message.includes("DEPUNERE ÎN COLATERAL");
+                    <>
+                        {(() => {
+                            const ok = runs.filter((r) => r.status === "ok").length;
+                            const warn = runs.filter((r) => r.status === "warn").length;
+                            const err = runs.filter((r) => r.status === "error").length;
+                            const pct = (ok / runs.length) * 100;
                             return (
-                                <li key={l.id} className={cn("break-words", isDeposit ? "text-emerald-300" : l.level === "error" ? "text-red-300" : l.level === "warn" ? "text-amber-300" : "text-muted")}>
-                                    <span className="text-faint">{format(new Date(l.createdAt), "dd.MM HH:mm")}</span> · {l.message}
-                                </li>
+                                <p className="text-xs text-muted mb-3">
+                                    Succes în ultimele {runs.length} rulări: <span className={cn("font-medium", pct >= 95 ? "text-emerald-300" : pct >= 80 ? "text-amber-300" : "text-red-300")}>{pct.toFixed(pct === 100 || pct === 0 ? 0 : 1)}%</span>
+                                    <span className="text-faint"> · {ok} reușite{warn ? `, ${warn} cu avertisment` : ""}{err ? `, ${err} cu eroare` : ""}</span>
+                                </p>
                             );
-                        })}
+                        })()}
+                    <ul className="text-xs space-y-1.5 max-h-96 overflow-y-auto">
+                        {runs.map((r) => (
+                            <li key={r.id} className={cn("break-words", r.status === "error" ? "text-red-300" : r.status === "warn" ? "text-amber-300" : "text-muted")}>
+                                <span className="text-faint">{format(new Date(r.at), "dd.MM HH:mm")}</span> · <span className="text-faint">{r.kind === "DAILY" ? "zilnic" : "sync"}</span> · {r.message ?? "ok"}
+                            </li>
+                        ))}
                     </ul>
+                    </>
                 )}
             </Card>
 
@@ -552,7 +598,7 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                 <div className="space-y-4">
                     <h2 className="text-sm font-medium text-foreground">Planuri ({plans.length})</h2>
                     {plans.map((v) => (
-                        <PlanCard key={v.plan.id} view={v} priceNow={priceNow} isAdmin={isAdmin} depositConfigured={depositConfigured} />
+                        <PlanCard key={v.plan.id} view={v} priceNow={priceNow} isAdmin={isAdmin} depositConfigured={depositConfigured} onOpenChart={() => { setFocusId(v.plan.id); setExpanded(true); }} />
                     ))}
                 </div>
             )}
