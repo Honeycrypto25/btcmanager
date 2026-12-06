@@ -166,13 +166,17 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
 
                             {levelRows.length > 0 && (
                                 <div className="overflow-x-auto">
+                                    <p className="text-xs text-muted mb-2">
+                                        Interval total: {usd(levelRows[0].price)} → {usd(plan.floorPriceUsd)} · {levelRows.length} niveluri, pas {plan.stepPercent}% · ancorat la {usd(plan.anchorPriceUsd)}
+                                    </p>
                                     <table className="w-full text-xs text-muted">
-                                        <thead className="text-faint text-left"><tr><th className="py-1 pr-3">#</th><th className="pr-3">Preț</th><th className="pr-3">Față de preț</th><th className="pr-3">Sumă</th><th className="pr-3">SOL estimat</th><th>Stare</th></tr></thead>
+                                        <thead className="text-faint text-left"><tr><th className="py-1 pr-3">#</th><th className="pr-3">Preț</th><th className="pr-3">Interval de preț</th><th className="pr-3">Față de preț</th><th className="pr-3">Sumă</th><th className="pr-3">SOL estimat</th><th>Stare</th></tr></thead>
                                         <tbody>
-                                            {levelRows.map((l) => (
+                                            {levelRows.map((l, i) => (
                                                 <tr key={l.index} className="border-t border-white/[0.05]">
                                                     <td className="py-1 pr-3">{l.index}</td>
                                                     <td className="pr-3">{usd(l.price)}</td>
+                                                    <td className="pr-3">{usd(l.price)} → {usd(i + 1 < levelRows.length ? levelRows[i + 1].price : plan.floorPriceUsd)}</td>
                                                     <td className="pr-3">{priceNow ? `${(((l.price - priceNow) / priceNow) * 100).toFixed(1)}%` : "—"}</td>
                                                     <td className="pr-3">{l.amountUsd > 0 ? usd(l.amountUsd) : "—"}</td>
                                                     <td className="pr-3">{l.amountUsd > 0 ? sol(l.amountUsd / l.price) : "—"}</td>
