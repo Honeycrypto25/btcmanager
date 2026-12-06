@@ -599,10 +599,11 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                                 {(() => {
                                     const m = (r.message ?? "ok").match(/^\[(automat|manual|extern)\] (.*)$/s);
                                     const how = r.kind === "DAILY" ? "zilnic" : m ? m[1] : "sync";
+                                    const what = r.kind === "BOTS" ? "ordine boți" : r.kind === "SYNC" ? "plan scădere" : "";
                                     return (
                                         <>
                                             <span className="text-faint">{format(new Date(r.at), "dd.MM HH:mm")}</span> ·{" "}
-                                            <span className={cn("rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide", how === "manual" ? "bg-sky-500/15 text-sky-300" : how === "automat" ? "bg-emerald-500/15 text-emerald-300" : "bg-white/10 text-faint")}>{how}</span> · {m ? m[2] : r.message ?? "ok"}
+                                            <span className={cn("rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide", how === "manual" ? "bg-sky-500/15 text-sky-300" : how === "automat" ? "bg-emerald-500/15 text-emerald-300" : "bg-white/10 text-faint")}>{how}</span> · {what && <span className="text-faint">{what} · </span>}{m ? m[2] : r.message ?? "ok"}
                                         </>
                                     );
                                 })()}
