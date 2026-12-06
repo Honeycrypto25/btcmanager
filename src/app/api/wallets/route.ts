@@ -1,9 +1,13 @@
 export const runtime = "nodejs";
+// A Ledger account scan (many addresses) can take a while.
+export const maxDuration = 300;
 import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { syncWallet } from "@/lib/btc";
+import { syncAllBitcoinWallets } from "@/lib/btc-ledger";
+import { isExtendedPublicKey, parseExtendedPublicKey } from "@/lib/btc-xpub";
+import { sendBtcMovementAlerts } from "@/lib/btc-alerts";
 import { expirePageCache } from "@/lib/page-cache";
 
 function unauthorized(req?: NextRequest) {
@@ -52,18 +56,31 @@ export async function POST(req: NextRequest) {
 
         const normalizedAddress = address.trim();
 
-        if (!isValidBitcoinAddress(normalizedAddress)) {
+        let data: { name: string; address: string; kind?: string; scriptType?: string };
+        if (isExtendedPublicKey(normalizedAddress)) {
+            // Ledger account: xpub (legacy), ypub (SegWit compatible) or zpub (native SegWit). View-only key.
+            let parsed;
+            try {
+                parsed = parseExtendedPublicKey(normalizedAddress);
+            } catch (e) {
+                return NextResponse.json({ error: e instanceof Error ? e.message : "Cheie publică invalidă" }, { status: 400 });
+            }
+            data = { name, address: normalizedAddress, kind: "XPUB", scriptType: parsed.type };
+        } else if (/^[xyztuv]prv/i.test(normalizedAddress) || normalizedAddress.split(/\s+/).length >= 12) {
+            return NextResponse.json({ error: "Ai introdus o cheie privată sau un seed. Nu face asta niciodată: folosește doar cheia PUBLICĂ (xpub/zpub)." }, { status: 400 });
+        } else if (!isValidBitcoinAddress(normalizedAddress)) {
             expirePageCache(); // the change must show on the cached pages
-            return NextResponse.json({ error: "Invalid Bitcoin address format" }, { status: 400 });
+            return NextResponse.json({ error: "Invalid Bitcoin address format (sau xpub/ypub/zpub invalid)" }, { status: 400 });
+        } else {
+            data = { name, address: normalizedAddress };
         }
-        const wallet = await db.bitcoinWallet.create({
-            data: { name, address: normalizedAddress },
-        });
-        const sync = await syncWallet(wallet.id, normalizedAddress);
+        const wallet = await db.bitcoinWallet.create({ data });
+        const results = await syncAllBitcoinWallets();
+        await sendBtcMovementAlerts().catch(() => undefined);
 
         expirePageCache(); // the change must show on the cached pages
 
-        return NextResponse.json({ wallet, sync });
+        return NextResponse.json({ wallet, sync: results.find((r) => r.walletId === wallet.id) ?? null });
     } catch (err: any) {
         console.error("Failed to create wallet", err);
         if (err.code === 'P2002') return NextResponse.json({ error: "Address already exists" }, { status: 400 });
@@ -103,38 +120,22 @@ export async function PUT(req: NextRequest) {
         const { searchParams } = new URL(req.url);
         const id = searchParams.get('id');
 
-        if (id) {
-            const wallet = await db.bitcoinWallet.findUnique({ where: { id } });
-            if (!wallet) return NextResponse.json({ error: "Wallet not found" }, { status: 404 });
-
-            const result = await syncWallet(wallet.id, wallet.address);
-            expirePageCache(); // the change must show on the cached pages
-            return NextResponse.json({ success: true, walletId: wallet.id, walletName: wallet.name, ...result });
-        }
-
-        const wallets = await db.bitcoinWallet.findMany();
-        console.log(`Syncing all ${wallets.length} wallets...`);
-
-        const results = await Promise.all(
-            wallets.map(async wallet => {
-                try {
-                    const result = await syncWallet(wallet.id, wallet.address);
-                    return { walletId: wallet.id, walletName: wallet.name, address: wallet.address, success: true, ...result };
-                } catch (error) {
-                    const message = error instanceof Error ? error.message : "Unknown sync error";
-                    console.error(`Wallet sync failed for ${wallet.address}:`, error);
-                    return { walletId: wallet.id, walletName: wallet.name, address: wallet.address, success: false, error: message };
-                }
-            })
-        );
-
+        // Always scans every wallet: a transfer between two of your own wallets can only be recognised when all are known.
+        const all = await syncAllBitcoinWallets();
+        await sendBtcMovementAlerts().catch(() => undefined);
         expirePageCache(); // the change must show on the cached pages
 
+        if (id) {
+            const mine = all.find((r) => r.walletId === id);
+            if (!mine) return NextResponse.json({ error: "Wallet not found" }, { status: 404 });
+            return NextResponse.json({ success: mine.ok, ...mine });
+        }
+
         return NextResponse.json({
-            success: results.every(result => result.success),
-            added: results.reduce((sum, result) => sum + ('added' in result ? result.added : 0), 0),
-            failed: results.filter(result => !result.success).length,
-            results,
+            success: all.every((r) => r.ok),
+            added: all.reduce((sum, r) => sum + r.newMovements, 0),
+            failed: all.filter((r) => !r.ok).length,
+            results: all,
         });
     } catch (err) {
         console.error("Sync error:", err);

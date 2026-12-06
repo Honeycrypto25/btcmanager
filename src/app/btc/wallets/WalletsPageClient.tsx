@@ -26,6 +26,19 @@ export interface WalletStats {
     valueAtAth: number;
 }
 
+export interface Movement {
+    id: string;
+    wallet: string;
+    txid: string;
+    direction: string; // IN | OUT | INTERNAL_IN | INTERNAL_OUT
+    amountBtc: number;
+    priceAtTime: number | null;
+    confirmed: boolean;
+    timestamp: string;
+}
+
+const DIRECTION_LABEL: Record<string, string> = { IN: "Intrare", OUT: "Ieșire", INTERNAL_IN: "Transfer intern (primit)", INTERNAL_OUT: "Transfer intern (trimis)" };
+
 const usd = (v: number) =>
     new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(v);
 
@@ -33,11 +46,17 @@ interface Wallet {
     id: string;
     name: string;
     address: string;
+    kind?: string; // "ADDRESS" | "XPUB"
+    scriptType?: string | null;
+    balanceBtc?: number | null;
+    usedAddresses?: number | null;
+    lastSyncedAt?: string | null;
+    lastSyncNote?: string | null;
     _count?: { transactions: number };
     createdAt: string;
 }
 
-export default function WalletsPageClient({ stats, athPrice }: { stats: Record<string, WalletStats>; athPrice: number }) {
+export default function WalletsPageClient({ stats, athPrice, currentPrice, movements }: { stats: Record<string, WalletStats>; athPrice: number; currentPrice: number; movements: Movement[] }) {
     const isAdmin = useIsAdmin();
     const router = useRouter();
     const [wallets, setWallets] = useState<Wallet[]>([]);
@@ -123,6 +142,9 @@ export default function WalletsPageClient({ stats, athPrice }: { stats: Record<s
         }
     };
 
+    const totalBalance = wallets.reduce((s, w) => s + (w.balanceBtc ?? 0), 0);
+    const hasBalances = wallets.some((w) => w.balanceBtc != null);
+
     const filteredWallets = wallets.filter(w =>
         w.name.toLowerCase().includes(query.toLowerCase()) ||
         w.address.toLowerCase().includes(query.toLowerCase())
@@ -133,10 +155,10 @@ export default function WalletsPageClient({ stats, athPrice }: { stats: Record<s
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
                 <div>
                     <h1 className="font-display text-3xl font-medium tracking-tight text-foreground mb-1">
-                        Address <span className="gradient-text">Management</span>
+                        Wallet <span className="gradient-text">Management</span>
                     </h1>
                     <p className="text-muted text-sm">
-                        Track and monitor Bitcoin addresses for DCA analysis.{athPrice > 0 && <> Valori în USD · ATH BTC: {usd(athPrice)}</>}
+                        Urmărește adrese Bitcoin și conturi Ledger (xpub/zpub) pentru analiza DCA.{athPrice > 0 && <> Valori în USD · ATH BTC: {usd(athPrice)}</>}
                     </p>
                 </div>
                 {isAdmin && (
@@ -156,7 +178,7 @@ export default function WalletsPageClient({ stats, athPrice }: { stats: Record<s
                             className="rounded-lg py-2.5 px-6"
                         >
                             <Plus className="w-5 h-5 mr-2" />
-                            Add Address
+                            Adaugă portofel
                         </Button>
                     </div>
                 )}
@@ -174,6 +196,19 @@ export default function WalletsPageClient({ stats, athPrice }: { stats: Record<s
                     />
                 </div>
             </div>
+
+            {hasBalances && (
+                <Card className="flex flex-wrap items-center justify-between gap-4 py-5">
+                    <div>
+                        <p className="text-xs text-muted uppercase font-medium tracking-wider mb-1">Sold total (toate portofelele)</p>
+                        <p className="text-2xl font-medium text-foreground">{totalBalance.toFixed(8)} BTC</p>
+                    </div>
+                    <div className="text-right">
+                        <p className="text-xs text-muted uppercase font-medium tracking-wider mb-1">Valoare acum</p>
+                        <p className="text-2xl font-medium text-foreground">{usd(totalBalance * currentPrice)}</p>
+                    </div>
+                </Card>
+            )}
 
             {/* Wallet List */}
             <div className="grid grid-cols-1 gap-4">
@@ -198,22 +233,37 @@ export default function WalletsPageClient({ stats, athPrice }: { stats: Record<s
                                     <Bitcoin className="w-8 h-8" />
                                 </div>
                                 <div>
-                                    <h3 className="text-xl font-medium text-foreground">{wallet.name}</h3>
+                                    <h3 className="text-xl font-medium text-foreground flex items-center gap-2">
+                                        {wallet.name}
+                                        {wallet.kind === "XPUB" && <span className="text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border border-primary/30 text-primary">Ledger · cont</span>}
+                                    </h3>
                                     <div className="flex items-center gap-2 text-muted font-mono text-sm">
-                                        <span>{wallet.address}</span>
-                                        <div className="flex gap-2 ml-2">
+                                        <span className="break-all">{wallet.kind === "XPUB" ? `${wallet.address.slice(0, 10)}…${wallet.address.slice(-6)}` : wallet.address}</span>
+                                        {wallet.kind !== "XPUB" && <div className="flex gap-2 ml-2">
                                             <a href={`https://mempool.space/address/${wallet.address}`} target="_blank" className="p-1 hover:text-primary transition-colors" title="View on Mempool.space">
                                                 <ExternalLink className="w-3 h-3" />
                                             </a>
                                             <a href={`https://www.blockchain.com/explorer/addresses/btc/${wallet.address}`} target="_blank" className="p-1 hover:text-blue-500 transition-colors" title="View on Blockchain.com">
                                                 <Box className="w-3 h-3" />
                                             </a>
-                                        </div>
+                                        </div>}
                                     </div>
+                                    {wallet.lastSyncNote && (
+                                        <p className={cn("text-xs mt-1", wallet.lastSyncNote.startsWith("Eroare") ? "text-red-400" : "text-faint")}>
+                                            {wallet.lastSyncNote}{wallet.lastSyncedAt ? ` · sincronizat ${new Date(wallet.lastSyncedAt).toLocaleString("ro-RO", { dateStyle: "short", timeStyle: "short" })}` : ""}
+                                        </p>
+                                    )}
                                 </div>
                             </div>
 
                             <div className="flex flex-wrap items-center gap-x-8 gap-y-4 w-full md:w-auto justify-between md:justify-end">
+                                {wallet.balanceBtc != null && (
+                                    <div className="text-right">
+                                        <p className="text-xs text-muted uppercase font-medium tracking-wider mb-1">Sold</p>
+                                        <p className="text-xl font-medium text-foreground">{wallet.balanceBtc.toFixed(6)} BTC</p>
+                                        <p className="text-xs text-faint">{usd(wallet.balanceBtc * currentPrice)}</p>
+                                    </div>
+                                )}
                                 {(() => {
                                     const st = stats[wallet.id];
                                     if (!st) return null;
@@ -274,12 +324,43 @@ export default function WalletsPageClient({ stats, athPrice }: { stats: Record<s
                 )}
             </div>
 
+            {movements.length > 0 && (
+                <Card className="space-y-3">
+                    <h2 className="text-lg font-medium text-foreground">Mișcări recente</h2>
+                    <p className="text-xs text-faint">Transferurile între portofelele tale (interne) nu contează ca achiziție sau vânzare și nu influențează prețul mediu.</p>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-sm">
+                            <thead className="text-faint text-left text-xs uppercase tracking-wider">
+                                <tr><th className="py-2 pr-4">Data</th><th className="pr-4">Portofel</th><th className="pr-4">Tip</th><th className="pr-4 text-right">BTC</th><th className="pr-4 text-right">Preț BTC</th><th className="pr-4 text-right">Valoare</th><th /></tr>
+                            </thead>
+                            <tbody>
+                                {movements.map((m) => {
+                                    const incoming = m.direction === "IN" || m.direction === "INTERNAL_IN";
+                                    const internal = m.direction.startsWith("INTERNAL");
+                                    return (
+                                        <tr key={m.id} className="border-t border-white/[0.05]">
+                                            <td className="py-2 pr-4 text-muted whitespace-nowrap">{new Date(m.timestamp).toLocaleString("ro-RO", { dateStyle: "short", timeStyle: "short" })}</td>
+                                            <td className="pr-4 text-foreground">{m.wallet}</td>
+                                            <td className={cn("pr-4", internal ? "text-faint" : incoming ? "text-emerald-400" : "text-red-400")}>{DIRECTION_LABEL[m.direction] ?? m.direction}{m.confirmed ? "" : " (neconfirmat)"}</td>
+                                            <td className="pr-4 text-right font-mono">{incoming ? "+" : "−"}{m.amountBtc.toFixed(8)}</td>
+                                            <td className="pr-4 text-right text-muted">{m.priceAtTime ? usd(m.priceAtTime) : "—"}</td>
+                                            <td className="pr-4 text-right text-muted">{m.priceAtTime ? usd(m.amountBtc * m.priceAtTime) : "—"}</td>
+                                            <td><a href={`https://mempool.space/tx/${m.txid}`} target="_blank" rel="noopener noreferrer" className="text-faint hover:text-primary"><ExternalLink className="w-3 h-3" /></a></td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                </Card>
+            )}
+
             {/* Add Wallet Modal Modal */}
             {showAddForm && isAdmin && (
                 <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-[100] p-6">
                     <Card className="max-w-xl w-full p-10 space-y-8 animate-in fade-in zoom-in duration-300">
                         <div className="flex justify-between items-center">
-                            <h2 className="text-2xl font-medium text-foreground">Add New <span className="text-primary tracking-tighter">Address</span></h2>
+                            <h2 className="text-2xl font-medium text-foreground">Adaugă <span className="text-primary tracking-tighter">portofel</span></h2>
                             <Button variant="ghost" size="sm" onClick={() => setShowAddForm(false)}>Cancel</Button>
                         </div>
 
@@ -296,15 +377,20 @@ export default function WalletsPageClient({ stats, athPrice }: { stats: Record<s
                             </div>
 
                             <div className="space-y-2">
-                                <label className="text-xs font-bold uppercase tracking-widest text-muted ml-1">Bitcoin Address</label>
+                                <label className="text-xs font-bold uppercase tracking-widest text-muted ml-1">Adresă Bitcoin sau cheie publică Ledger (xpub / ypub / zpub)</label>
                                 <input
                                     required
-                                    placeholder="bc1q..."
+                                    placeholder="bc1q...  sau  zpub6..."
                                     value={newAddress}
                                     onChange={(e) => setNewAddress(e.target.value)}
                                     className="w-full bg-white/[0.03] border border-border rounded-2xl p-4 text-foreground font-mono text-sm focus:outline-none focus:border-primary transition-all"
                                 />
                             </div>
+
+                            <p className="text-xs text-faint leading-relaxed">
+                                Pentru un cont Ledger: Ledger Live, alegi contul, Setări cont, Avansat, Extended public key. Cheia publică permite doar vizualizarea, nu poate cheltui fonduri.
+                                Adaugă fiecare cont Ledger separat. Nu introduce niciodată cele 24 de cuvinte sau o cheie privată.
+                            </p>
 
                             {error && (
                                 <div className="bg-red-500/10 border border-red-500/20 text-red-500 text-sm p-4 rounded-xl flex items-center gap-3">

@@ -150,9 +150,16 @@ model VerificationToken {
 model BitcoinWallet {
   id           String    @id @default(cuid())
   name         String
-  address      String    @unique
+  address      String    @unique // single address, or the xpub/ypub/zpub string for kind = "XPUB"
+  kind         String    @default("ADDRESS") // "ADDRESS" | "XPUB" (Ledger account: all derived addresses)
+  scriptType   String? // XPUB only: "p2pkh" | "p2sh-p2wpkh" | "p2wpkh"
+  balanceBtc   Float? // on-chain balance at the last sync (confirmed + mempool)
+  usedAddresses Int? // XPUB only: how many derived addresses have activity
+  lastSyncedAt DateTime?
+  lastSyncNote String?   @db.Text
   transactions BitcoinTransaction[]
-  
+  events       BitcoinTxEvent[]
+
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 }
@@ -170,6 +177,26 @@ model BitcoinTransaction {
   createdAt    DateTime  @default(now())
 
   @@unique([txid, walletId])
+}
+
+// Every on-chain movement of a tracked wallet (incoming, outgoing and transfers between the user's own wallets).
+// BitcoinTransaction above stays "purchases only" (external incoming); this table is the full activity log used for
+// the movements list and the new-movement email alerts.
+model BitcoinTxEvent {
+  id          String    @id @default(cuid())
+  walletId    String
+  wallet      BitcoinWallet @relation(fields: [walletId], references: [id], onDelete: Cascade)
+  txid        String
+  direction   String // "IN" | "OUT" | "INTERNAL_IN" | "INTERNAL_OUT"
+  amountBtc   Float // always positive: net BTC that moved in/out of this wallet
+  priceAtTime Float?
+  confirmed   Boolean   @default(true)
+  timestamp   DateTime
+  notifiedAt  DateTime? // set when the alert email was sent (or skipped on the first sync)
+  createdAt   DateTime  @default(now())
+
+  @@unique([walletId, txid])
+  @@index([timestamp])
 }
 
 // --- Trading 212 integration ---

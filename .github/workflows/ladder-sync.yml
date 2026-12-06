@@ -17,7 +17,7 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - name: Call the sync endpoint
         env:
@@ -32,3 +32,13 @@ jobs:
           curl --fail --silent --show-error --max-time 110 \
             -H "Authorization: Bearer $CRON_SECRET" \
             "$APP_URL/api/cron/solana-ladder-sync?trigger=$TRIGGER"
+          echo
+      - name: Check Bitcoin wallets (Ledger) for new movements
+        if: always()
+        env:
+          APP_URL: ${{ secrets.APP_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          curl --fail --silent --show-error --max-time 290 \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            "$APP_URL/api/cron/btc-sync"

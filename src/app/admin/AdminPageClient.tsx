@@ -105,6 +105,7 @@ const EMAIL_TYPE_LABELS: Record<string, string> = {
     SWEEP: 'Retragere',
     WEEKLY_REPORT: 'Raport săptămânal',
     MONTHLY_REPORT: 'Raport lunar',
+    BTC_MOVEMENT: 'Mișcare Bitcoin',
 };
 
 export default function AdminPageClient() {
