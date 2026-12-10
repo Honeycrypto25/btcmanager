@@ -29,10 +29,15 @@ export default async function LendTransactionsPage({ searchParams }: { searchPar
     const allRows = lend.positions.flatMap((p) => p.actions ?? []);
     const signatures = allRows.map((a) => a.signature);
     const newestFluid = allRows.reduce((m, a) => Math.max(m, new Date(a.at).getTime() || 0), 0);
-    const [chain, chainOnly] = await Promise.all([
+    // Wallets to scan: the configured Lend wallets plus whoever signed the most recent Fluid transactions
+    // (the wallet that actually pays / deposits is not always the position's owner address).
+    const recentSigners = [...allRows].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 6).map((a) => a.signer).filter(Boolean);
+    const scanWallets = Array.from(new Set([...lend.wallets, ...recentSigners])).slice(0, 4);
+    const [chain, chainScan] = await Promise.all([
         chainStatuses(signatures),
-        newestFluid > 0 ? chainOnlyTransactions(lend.wallets, new Set(signatures), newestFluid - 60_000) : Promise.resolve([]),
+        newestFluid > 0 ? chainOnlyTransactions(scanWallets, new Set(signatures), newestFluid - 60_000) : Promise.resolve({ txs: [], wallets: [] }),
     ]);
+    const chainOnly = chainScan.txs;
     const repays: Record<string, PlatformRepay> = {};
     for (const r of repayRows) repays[r.txSignature] = { amountUsdc: Number(r.amountUsdc) };
     const sweeps: Record<string, SweepDeposit> = {};
@@ -48,7 +53,7 @@ export default async function LendTransactionsPage({ searchParams }: { searchPar
                     <h1 className="font-display text-2xl font-medium text-foreground">Tranzacții împrumuturi</h1>
                     <p className="text-sm text-muted">Depuneri, împrumuturi, rambursări și retrageri pe pozițiile Jupiter Lend, cu valoarea în $ din momentul tranzacției.</p>
                 </div>
-                <LendTransactions lend={lend} sweeps={sweeps} repays={repays} initialSweepOnly={sweep === "1"} highlightSig={tx} chain={chain} chainOnly={chainOnly} />
+                <LendTransactions lend={lend} sweeps={sweeps} repays={repays} initialSweepOnly={sweep === "1"} highlightSig={tx} chain={chain} chainOnly={chainOnly} chainScanned={chainScan.wallets} />
             </div>
         </DashboardLayout>
     );

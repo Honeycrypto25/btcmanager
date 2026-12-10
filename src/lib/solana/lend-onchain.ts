@@ -45,13 +45,21 @@ export interface ChainOnlyTx {
  * Recent transactions of the given wallets that are NOT in `known` (Fluid's list) and are newer than `sinceMs`.
  * Not filtered by program: it also lists ordinary transfers, so each one shows the wallet's SOL / USDC change.
  */
-export async function chainOnlyTransactions(wallets: string[], known: Set<string>, sinceMs: number): Promise<ChainOnlyTx[]> {
+export interface ChainScan {
+    txs: ChainOnlyTx[];
+    /** One line per scanned wallet, so the page can show what was actually checked (and any error). */
+    wallets: { wallet: string; seen: number; error: string | null }[];
+}
+
+export async function chainOnlyTransactions(wallets: string[], known: Set<string>, sinceMs: number): Promise<ChainScan> {
     const found: ChainOnlyTx[] = [];
-    try {
-        const connection = new Connection(getRpcUrl(), "confirmed");
-        for (const wallet of wallets) {
+    const scanned: ChainScan["wallets"] = [];
+    const connection = new Connection(getRpcUrl(), "confirmed");
+    for (const wallet of wallets) {
+        try {
             const owner = new PublicKey(wallet);
             const sigs = await connection.getSignaturesForAddress(owner, { limit: 25 });
+            scanned.push({ wallet, seen: sigs.length, error: null });
             const fresh = sigs.filter((s) => !known.has(s.signature) && s.blockTime != null && Number(s.blockTime) * 1000 >= sinceMs).slice(0, 12);
             for (const s of fresh) {
                 const at = new Date(Number(s.blockTime) * 1000).toISOString();
@@ -72,9 +80,10 @@ export async function chainOnlyTransactions(wallets: string[], known: Set<string
                     found.push({ signature: s.signature, at, failed: Boolean(s.err), wallet, solDelta: 0, usdcDelta: 0 });
                 }
             }
+        } catch (err) {
+            console.warn("[lend-onchain] wallet scan failed:", (err as Error).message);
+            scanned.push({ wallet, seen: 0, error: (err as Error).message });
         }
-    } catch (err) {
-        console.warn("[lend-onchain] wallet scan failed:", (err as Error).message);
     }
-    return found.sort((a, b) => (a.at < b.at ? 1 : -1));
+    return { txs: found.sort((a, b) => (a.at < b.at ? 1 : -1)), wallets: scanned };
 }

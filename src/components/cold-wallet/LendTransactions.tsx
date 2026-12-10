@@ -4,7 +4,7 @@ import React, { useMemo, useState } from "react";
 import { BarGrad, LABEL_STYLE } from "@/components/ui/chart-gradients";
 import { Bar, CartesianGrid, ComposedChart, LabelList, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { CheckCircle2, ChevronLeft, ChevronRight, Download, ExternalLink, HelpCircle, XCircle } from "lucide-react";
-import type { ChainOnlyTx, ChainState } from "@/lib/solana/lend-onchain";
+import type { ChainOnlyTx, ChainScan, ChainState } from "@/lib/solana/lend-onchain";
 import { Card, cn } from "@/components/ui/core";
 import type { LendAction, LendOverview, LendPositionFull } from "@/lib/solana/jupiter-lend";
 import { tokenSmall, usdSmall } from "@/components/cold-wallet/LendCharts";
@@ -122,6 +122,7 @@ export function LendTransactions({
     highlightSig,
     chain = {},
     chainOnly = [],
+    chainScanned = [],
 }: {
     lend: LendOverview;
     sweeps?: Record<string, SweepDeposit>;
@@ -130,6 +131,7 @@ export function LendTransactions({
     highlightSig?: string;
     chain?: Record<string, ChainState>;
     chainOnly?: ChainOnlyTx[];
+    chainScanned?: ChainScan["wallets"];
 }) {
     const [type, setType] = useState<string>("all");
     const [sweepOnly, setSweepOnly] = useState(initialSweepOnly);
@@ -414,6 +416,12 @@ export function LendTransactions({
                 </p>
             </Card>
 
+            {chainOnly.length === 0 && chainScanned.length > 0 && (
+                <p className="px-1 text-[11px] text-faint">
+                    Verificare pe lanț: niciun transfer nou în afara istoricului Fluid. Wallet-uri scanate:{" "}
+                    {chainScanned.map((w) => `${shortSig(w.wallet)} (${w.error ? `eroare: ${w.error}` : `${w.seen} tranzacții citite`})`).join(" · ")}
+                </p>
+            )}
             {chainOnly.length > 0 && (
                 <Card className="space-y-3">
                     <div>

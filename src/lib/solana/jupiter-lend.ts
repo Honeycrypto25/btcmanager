@@ -244,6 +244,7 @@ export interface LendAction {
     type: string; // deposit | borrow | payback | withdraw | multiply | unwind …
     at: string; // ISO
     signature: string;
+    signer: string; // wallet that signed the transaction
     status: string;
     collateralIn: number; // token units
     collateralOut: number;
@@ -306,6 +307,7 @@ function toAction(r: RawAction, colDec: number, debtDec: number): LendAction {
         type: String(r.type ?? "?"),
         at: String(r.createdAt ?? ""),
         signature: String(r.signature ?? ""),
+        signer: String(r.signer ?? ""),
         status: String(r.status ?? ""),
         collateralIn: n("token0Collateral") / 10 ** colDec,
         collateralOut: n("token0CollateralRefund") / 10 ** colDec,
