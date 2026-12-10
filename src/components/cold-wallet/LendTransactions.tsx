@@ -3,7 +3,8 @@
 import React, { useMemo, useState } from "react";
 import { BarGrad, LABEL_STYLE } from "@/components/ui/chart-gradients";
 import { Bar, CartesianGrid, ComposedChart, LabelList, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { ChevronLeft, ChevronRight, Download, ExternalLink } from "lucide-react";
+import { CheckCircle2, ChevronLeft, ChevronRight, Download, ExternalLink, HelpCircle, XCircle } from "lucide-react";
+import type { ChainOnlyTx, ChainState } from "@/lib/solana/lend-onchain";
 import { Card, cn } from "@/components/ui/core";
 import type { LendAction, LendOverview, LendPositionFull } from "@/lib/solana/jupiter-lend";
 import { tokenSmall, usdSmall } from "@/components/cold-wallet/LendCharts";
@@ -94,7 +95,42 @@ const AMBER = "#e8bc70";
 const GRID = "rgba(255,255,255,0.06)";
 const AXIS = "rgba(255,255,255,0.3)";
 
-export function LendTransactions({ lend, sweeps = {}, repays = {}, initialSweepOnly = false, highlightSig }: { lend: LendOverview; sweeps?: Record<string, SweepDeposit>; repays?: Record<string, PlatformRepay>; initialSweepOnly?: boolean; highlightSig?: string }) {
+/** Two-place confirmation: Fluid's history (where the row comes from) and the Solana chain (asked directly). */
+function Confirm({ chain }: { chain: ChainState | undefined }) {
+    const onChain = chain === "finalized" || chain === "confirmed" || chain === "processed";
+    const tone = (ok: boolean | null) => (ok === null ? "text-faint" : ok ? "text-emerald-300" : "text-rose-300");
+    return (
+        <span className="inline-flex items-center gap-2 whitespace-nowrap text-[11px]">
+            <span className={cn("inline-flex items-center gap-0.5", tone(true))} title="Apare în istoricul Fluid (sursa acestei pagini)">
+                <CheckCircle2 className="h-3.5 w-3.5" /> Fluid
+            </span>
+            <span
+                className={cn("inline-flex items-center gap-0.5", tone(chain === undefined || chain === "unknown" ? null : onChain))}
+                title={chain === "failed" ? "Tranzacția a eșuat pe lanț" : onChain ? `Confirmată pe lanț (${chain})` : "Nu am putut verifica pe lanț"}
+            >
+                {onChain ? <CheckCircle2 className="h-3.5 w-3.5" /> : chain === "failed" ? <XCircle className="h-3.5 w-3.5" /> : <HelpCircle className="h-3.5 w-3.5" />} Lanț
+            </span>
+        </span>
+    );
+}
+
+export function LendTransactions({
+    lend,
+    sweeps = {},
+    repays = {},
+    initialSweepOnly = false,
+    highlightSig,
+    chain = {},
+    chainOnly = [],
+}: {
+    lend: LendOverview;
+    sweeps?: Record<string, SweepDeposit>;
+    repays?: Record<string, PlatformRepay>;
+    initialSweepOnly?: boolean;
+    highlightSig?: string;
+    chain?: Record<string, ChainState>;
+    chainOnly?: ChainOnlyTx[];
+}) {
     const [type, setType] = useState<string>("all");
     const [sweepOnly, setSweepOnly] = useState(initialSweepOnly);
     const [repayOnly, setRepayOnly] = useState(false);
@@ -308,6 +344,7 @@ export function LendTransactions({ lend, sweeps = {}, repays = {}, initialSweepO
                                 <th className="py-2 pr-4 text-right font-medium">Rambursat ({debtSym || "USDC"})</th>
                                 <th className="py-2 pr-4 text-right font-medium">Valoare la momentul tx</th>
                                 <th className="py-2 pr-4 font-medium">Status</th>
+                                <th className="py-2 pr-4 font-medium">Confirmată în</th>
                                 <th className="py-2 font-medium">Tx</th>
                             </tr>
                         </thead>
@@ -337,6 +374,9 @@ export function LendTransactions({ lend, sweeps = {}, repays = {}, initialSweepO
                                     </td>
                                     <td className="py-2.5 pr-4">
                                         <span className={cn("text-xs", r.status === "success" ? "text-emerald-300" : "text-amber-300")}>{r.status === "success" ? "Reușită" : r.status}</span>
+                                    </td>
+                                    <td className="py-2.5 pr-4">
+                                        <Confirm chain={chain[r.signature]} />
                                     </td>
                                     <td className="py-2.5">
                                         <a
@@ -369,8 +409,58 @@ export function LendTransactions({ lend, sweeps = {}, repays = {}, initialSweepO
                         </div>
                     </div>
                 )}
-                <p className="text-[11px] text-faint">Sursa: API-ul public Fluid, același pe care îl citește tab-ul „History” din Jupiter Lend. Nu include lichidări.</p>
+                <p className="text-[11px] text-faint">
+                    Sursa: API-ul public Fluid, același pe care îl citește tab-ul „History” din Jupiter Lend. Nu include lichidări. „Lanț” = confirmarea cerută direct nodului Solana.
+                </p>
             </Card>
+
+            {chainOnly.length > 0 && (
+                <Card className="space-y-3">
+                    <div>
+                        <h2 className="font-display text-base font-medium text-foreground">Pe lanț, încă lipsă din istoricul Fluid · {chainOnly.length}</h2>
+                        <p className="text-xs text-muted">
+                            Tranzacții recente ale wallet-ului, citite direct de pe Solana, care nu apar (încă) în lista Fluid. Pot include și transferuri obișnuite, nu doar operații Lend; vezi suma pe care o schimbă în wallet.
+                        </p>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="w-full min-w-[640px] text-left text-sm">
+                            <thead>
+                                <tr className="border-b border-white/[0.08] text-[11px] uppercase tracking-wider text-faint">
+                                    <th className="py-2 pr-4 font-medium">Data</th>
+                                    <th className="py-2 pr-4 text-right font-medium">SOL în wallet</th>
+                                    <th className="py-2 pr-4 text-right font-medium">USDC în wallet</th>
+                                    <th className="py-2 pr-4 font-medium">Confirmată în</th>
+                                    <th className="py-2 font-medium">Tx</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {chainOnly.map((t) => (
+                                    <tr key={t.signature} className="border-b border-white/[0.04] last:border-0">
+                                        <td className="whitespace-nowrap py-2.5 pr-4 font-mono text-xs text-muted">{fmtDate(t.at)}</td>
+                                        <td className="whitespace-nowrap py-2.5 pr-4 text-right font-mono text-xs">{Math.abs(t.solDelta) < 0.000001 ? <span className="text-faint">—</span> : `${t.solDelta > 0 ? "+" : "−"}${Math.abs(t.solDelta).toFixed(4)}`}</td>
+                                        <td className="whitespace-nowrap py-2.5 pr-4 text-right font-mono text-xs">{Math.abs(t.usdcDelta) < 0.0001 ? <span className="text-faint">—</span> : `${t.usdcDelta > 0 ? "+" : "−"}${Math.abs(t.usdcDelta).toFixed(2)}`}</td>
+                                        <td className="py-2.5 pr-4">
+                                            <span className="inline-flex items-center gap-2 whitespace-nowrap text-[11px]">
+                                                <span className="inline-flex items-center gap-0.5 text-rose-300" title="Nu apare în istoricul Fluid">
+                                                    <XCircle className="h-3.5 w-3.5" /> Fluid
+                                                </span>
+                                                <span className={cn("inline-flex items-center gap-0.5", t.failed ? "text-rose-300" : "text-emerald-300")} title={t.failed ? "Eșuată pe lanț" : "Confirmată pe lanț"}>
+                                                    {t.failed ? <XCircle className="h-3.5 w-3.5" /> : <CheckCircle2 className="h-3.5 w-3.5" />} Lanț
+                                                </span>
+                                            </span>
+                                        </td>
+                                        <td className="py-2.5">
+                                            <a href={`https://solscan.io/tx/${t.signature}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-mono text-xs text-primary-strong hover:underline">
+                                                {shortSig(t.signature)} <ExternalLink className="h-3 w-3" />
+                                            </a>
+                                        </td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                </Card>
+            )}
         </div>
     );
 }

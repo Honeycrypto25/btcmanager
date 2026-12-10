@@ -28,6 +28,7 @@ import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { LotStatusFilter, useLotStatusFilter } from "@/components/ui/LotStatusFilter";
 import { MonthlyOrdersChart } from "@/components/ui/MonthlyOrdersChart";
 import { Last30Stats } from "@/components/ui/Last30Stats";
+import { NearestOrdersCards } from "@/components/ui/NearestOrdersCards";
 
 const STATUS_LABEL_MAP: Record<string, string> = Object.fromEntries(Object.entries(statusMeta).map(([k, v]) => [k, v.label]));
 
@@ -86,6 +87,7 @@ export function EvaStatsClient({
         }
     }
 
+    const [nowMs] = useState(() => Date.now()); // fixed at mount — keeps render pure
     const [migrating, setMigrating] = useState(false);
     const [migrateMessage, setMigrateMessage] = useState<{ ok: boolean; text: string } | null>(null);
     const stuckCount = evaPriceUsd
@@ -426,6 +428,38 @@ export function EvaStatsClient({
                 fmtFee={formatUsdFee}
                 fmtPrice={formatPrice}
             />
+
+            {evaPriceUsd != null && (
+                <NearestOrdersCards
+                    title="Ordine apropiate de execuție"
+                    fmt={formatPrice}
+                    orders={allLots
+                        .filter((l) => l.status === "OPEN" && l.targetPriceUsd)
+                        .map((l) => {
+                            const target = Number(l.targetPriceUsd);
+                            const buy = Number(l.buyPriceUsd);
+                            const amt = Number(l.sellAmountEvaPlanned ?? l.evaRemaining);
+                            const ageDays = Math.floor((nowMs - new Date(l.boughtAt).getTime()) / 86_400_000);
+                            return {
+                                gap: Math.abs(target / evaPriceUsd - 1),
+                                o: {
+                                    key: l.id,
+                                    size: `${amt.toLocaleString("en-US", { maximumFractionDigits: 3 })} EVA`,
+                                    ageLabel: ageDays <= 0 ? "azi" : ageDays === 1 ? "de 1 zi" : `de ${ageDays} zile`,
+                                    fromLabel: "Cumpărat la",
+                                    from: buy,
+                                    target,
+                                    current: evaPriceUsd,
+                                    lastLabel: "Profit la țintă",
+                                    lastValue: formatUsd(amt * (target - buy)),
+                                },
+                            };
+                        })
+                        .sort((a, b) => a.gap - b.gap)
+                        .slice(0, 3)
+                        .map((x) => x.o)}
+                />
+            )}
 
             {/* Fuel — how many more buy cycles the current USDC balance can fund */}
             <Card>

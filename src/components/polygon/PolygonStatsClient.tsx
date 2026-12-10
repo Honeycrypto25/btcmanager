@@ -660,7 +660,7 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                     .map((x) => x.o);
                 return (
                     <>
-                        <NearestOrdersCards reverse title={`Ordine active · ${open.length}`} orders={open} fmt={fmtUsd} />
+                        <NearestOrdersCards reverse title={`Cele mai apropiate 3 ordine de țintă · din ${open.length} active`} orders={open.slice(0, 3)} fmt={fmtUsd} />
                         <Compare30Card
                             note="Profitul se numără în ziua în care s-a executat răscumpărarea; vânzările și ciclurile, după data vânzării."
                             rows={[

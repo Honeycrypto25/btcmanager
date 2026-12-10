@@ -268,9 +268,12 @@ export function BuyTimingCard({ lots, history, error: loadError, fmt }: Props) {
                         </div>
                     )}
 
-                    <div className="mt-6 rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-3">
-                        <h3 className="text-xs font-medium text-foreground">Verificarea prețurilor · corectitudinea surselor</h3>
-                        <p className="mt-0.5 text-[11px] text-muted">
+                    <details className="mt-6 rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-3">
+                        <summary className="cursor-pointer select-none text-xs font-medium text-foreground">
+                            Verificarea prețurilor · corectitudinea surselor
+                            {(history?.corrections ?? []).length > 0 && <span className="ml-2 text-amber-300">· {history!.corrections.length} {history!.corrections.length === 1 ? "corecție" : "corecții"}</span>}
+                        </summary>
+                        <p className="mt-2 text-[11px] text-muted">
                             Ziua anterioară se închide la verificarea zilnică de la 09:50 UTC; până atunci valorile ei doar se actualizează. După închidere, o dată la 6 ore, platforma reîntreabă ambele surse despre ultimele 3 zile, iar orice schimbare apare la corecții. Corectitudinea = câte dintre zilele închise reverificate au rămas neschimbate.
                         </p>
                         <div className="mt-2 overflow-x-auto">
@@ -340,9 +343,9 @@ export function BuyTimingCard({ lots, history, error: loadError, fmt }: Props) {
                                 </table>
                             </div>
                         )}
-                    </div>
+                    </details>
 
-                    <details open className="mt-6 rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-3">
+                    <details className="mt-6 rounded-lg border border-white/[0.06] bg-white/[0.02] px-4 py-3">
                         <summary className="cursor-pointer select-none text-xs font-medium text-foreground">Legendă · ce înseamnă fiecare</summary>
                         <dl className="mt-3 grid gap-x-8 gap-y-2.5 text-xs sm:grid-cols-2">
                             {[
