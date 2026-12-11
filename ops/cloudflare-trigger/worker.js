@@ -3,10 +3,12 @@
 //   - once an hour: a normal sync (also tells the worker the price of the closest resting buy order);
 //   - every minute while the SOL price is within FAST_PCT % (default 4) above that order, or at/below it;
 //   - every 5 minutes while SOL is DROP_PCT % (default 10) or more below its 72-hour high.
-// Price and 72 h high come from Coinbase (Binance answers 403 from Cloudflare), so a calm minute costs no database time.
+// Price comes from Jupiter (public API), then Jupiter with JUPITER_API_KEY (optional secret), then Coinbase, then Binance (403
+// from Cloudflare); the 72 h high from Coinbase candles, then Binance.
+// A calm minute therefore costs no database time.
 // State (closest order price, 72 h high) is kept in a KV namespace bound as STATE, because most runs are a new isolate.
 //
-// Settings: variables APP_URL (e.g. https://www.evama.net), CRON_SECRET (secret), optional FAST_PCT, DROP_PCT;
+// Settings: variables APP_URL (e.g. https://www.evama.net), CRON_SECRET (secret), optional FAST_PCT, DROP_PCT, JUPITER_API_KEY (secret);
 // KV binding STATE -> namespace "ladder-trigger-state".
 
 const HOUR = 3600_000;
@@ -22,18 +24,33 @@ export default {
   },
 };
 
-async function getJson(url) {
-  const res = await fetch(url, { headers: { 'user-agent': 'ladder-trigger' }, signal: AbortSignal.timeout(8000) });
+async function getJson(url, extraHeaders) {
+  const res = await fetch(url, { headers: Object.assign({ 'user-agent': 'ladder-trigger' }, extraHeaders || {}), signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(res.status + ' ' + url);
   return res.json();
 }
 
-async function solPrice() {
-  try {
-    return Number((await getJson('https://api.coinbase.com/v2/prices/SOL-USD/spot')).data.amount);
-  } catch {
-    return Number((await getJson('https://data-api.binance.vision/api/v3/ticker/price?symbol=SOLUSDT')).price);
+const SOL_MINT = 'So11111111111111111111111111111111111111112';
+
+// Price sources in order: Jupiter public API (the orders live there), Jupiter with the API key (if JUPITER_API_KEY is set),
+// then Coinbase, then Binance (403 from Cloudflare most of the time).
+async function solPrice(env) {
+  const sources = [
+    { name: 'jupiter', get: async () => Number((await getJson('https://lite-api.jup.ag/price/v3?ids=' + SOL_MINT))[SOL_MINT].usdPrice) },
+    { name: 'jupiter-key', get: async () => Number((await getJson('https://api.jup.ag/price/v3?ids=' + SOL_MINT, { 'x-api-key': env.JUPITER_API_KEY || '' }))[SOL_MINT].usdPrice), needsKey: true },
+    { name: 'coinbase', get: async () => Number((await getJson('https://api.coinbase.com/v2/prices/SOL-USD/spot')).data.amount) },
+    { name: 'binance', get: async () => Number((await getJson('https://data-api.binance.vision/api/v3/ticker/price?symbol=SOLUSDT')).price) },
+  ];
+  for (const { name, get, needsKey } of sources) {
+    if (needsKey && !env.JUPITER_API_KEY) continue;
+    try {
+      const price = await get();
+      if (price > 0) return { price, src: name };
+    } catch (err) {
+      console.warn(name + ' price failed:', String(err));
+    }
   }
+  throw new Error('no price source answered');
 }
 
 async function high72h() {
@@ -111,11 +128,11 @@ async function run(env, when) {
       await saveState(env, before);
       return 'base: ' + r.line;
     }
-    const price = await solPrice();
+    const { price, src } = await solPrice(env);
     const high = await high72h();
     const near = state.nearest > 0 && price <= state.nearest * (1 + fastPct / 100);
     const drop = high > 0 && price <= high * (1 - dropPct / 100);
-    const facts = 'SOL ' + price.toFixed(2) + ' - ordin ' + (state.nearest ?? '-') + ' - max72h ' + (high ? high.toFixed(2) : '-');
+    const facts = 'SOL ' + price.toFixed(2) + ' (' + src + ') - ordin ' + (state.nearest ?? '-') + ' - max72h ' + (high ? high.toFixed(2) : '-');
     let out = 'idle (' + facts + ')';
     if (near) out = 'near: ' + (await callApp(env, 'quiet=1')).line + ' (' + facts + ')';
     else if (drop && when.getUTCMinutes() % 5 === 0) out = 'drop: ' + (await callApp(env, 'quiet=1')).line + ' (' + facts + ')';
