@@ -1,11 +1,13 @@
+import type { OrdersSyncTrigger } from "@/lib/orders-sync";
 import "server-only";
-import { Connection } from "@solana/web3.js";
+import { Connection, type PublicKey } from "@solana/web3.js";
 import { db } from "@/lib/db";
 import { loadBotKeypair, getRpcUrl, getUsdcBalance } from "./wallet";
 import { cancelTriggerV1Order, createTriggerBuyOrder, getActiveTriggerOrders, getHistoricalTriggerOrder, getSolPriceUsd } from "./jupiter";
 import { SOL_DECIMALS, SOL_MINT, USDC_DECIMALS, USDC_MINT } from "./constants";
 import { listSweepLendPositions, prepareLendDeposit, sendPreparedDeposit } from "./lend-deposit";
 import { computeLadder, LADDER_MIN_ORDER_USD } from "./ladder-levels";
+import { sendLadderAlert } from "@/lib/email/ladder-alert";
 
 /**
  * Solana "ladder": progressive limit buys on the way down; every fill is deposited as collateral into the same
@@ -18,7 +20,9 @@ const toRaw = (amount: number, decimals: number) => Math.round(amount * 10 ** de
 const fromRaw = (raw: string, decimals: number) => Number(raw) / 10 ** decimals;
 const MAX_OPS_PER_RUN = 30; // place/cancel calls per run (all plans together), to stay inside the time limit
 const KEEP_TOLERANCE = 0.15; // an order whose amount is within 15% of the new target is left alone
-const MIN_SOL_FOR_FEES = 0.015;
+// SOL that always stays untouched in the bot wallet for network fees and account rent (LADDER_MIN_SOL_RESERVE overrides).
+const MIN_SOL_FOR_FEES = Number(process.env.LADDER_MIN_SOL_RESERVE) > 0 ? Number(process.env.LADDER_MIN_SOL_RESERVE) : 0.2;
+const ALERT_AFTER_ATTEMPTS = 3; // a deposit that failed this many times in a row sends an email
 const MIN_DEPOSIT_SOL = 0.1; // deposits are rounded DOWN to 1 decimal
 
 async function log(userId: string, level: "info" | "warn" | "error", message: string, planName?: string) {
@@ -126,6 +130,15 @@ async function depositPending(userId: string, wallet: string): Promise<string | 
     const fail = async (message: string) => {
         await db.solanaLadderOrder.updateMany({ where: { id: { in: pending.map((p) => p.id) } }, data: { depositStatus: "FAILED", depositError: message.slice(0, 500), depositAttempts: { increment: 1 } } });
         await log(userId, "error", `Depunerea în colateral a eșuat (SOL-ul rămâne în portofel, se reîncearcă): ${message}`);
+        const worst = await db.solanaLadderOrder.findMany({ where: { id: { in: pending.map((p) => p.id) } }, select: { depositAttempts: true } });
+        const attempts = Math.max(0, ...worst.map((w) => w.depositAttempts));
+        if (attempts >= ALERT_AFTER_ATTEMPTS) {
+            await sendLadderAlert(userId, "DEPOSIT_FAILING", `Depunerea în colateral eșuează (${attempts} încercări) — ${amount} SOL`, [
+                `Botul a cumpărat ${total.toFixed(4)} SOL din ordinele executate, dar depunerea în colateral nu reușește.`,
+                `Ultima eroare: ${message}`,
+                `SOL-ul e în siguranță în portofelul botului și se reîncearcă la fiecare sincronizare. Poți apăsa „Rulează acum” la un plan din pagina Plan de cumpărare.`,
+            ]);
+        }
         return message;
     };
 
@@ -140,7 +153,13 @@ async function depositPending(userId: string, wallet: string): Promise<string | 
     if (keypair.publicKey.toBase58() !== wallet) return fail("Cheia botului nu corespunde portofelului din setări.");
     const connection = new Connection(getRpcUrl(), "confirmed");
     const balanceSol = Number(await connection.getBalance(keypair.publicKey, "confirmed")) / 1e9;
-    if (balanceSol < amount + MIN_SOL_FOR_FEES) return fail(`SOL insuficient în portofel: ${balanceSol.toFixed(4)} (trebuie ${amount} + ${MIN_SOL_FOR_FEES} pentru taxe).`);
+    if (balanceSol < amount + MIN_SOL_FOR_FEES) {
+        await sendLadderAlert(userId, "LOW_SOL", `SOL sub rezervă în portofelul botului (${balanceSol.toFixed(3)} SOL)`, [
+            `Portofelul botului are ${balanceSol.toFixed(4)} SOL. Pentru a depune ${amount} SOL în colateral trebuie să rămână și rezerva de ${MIN_SOL_FOR_FEES} SOL pentru taxe, adică ${(amount + MIN_SOL_FOR_FEES).toFixed(2)} SOL în total.`,
+            `Depunerea e amânată până alimentezi portofelul cu SOL pentru taxe (SOL-ul cumpărat de ordine nu se pierde).`,
+        ]);
+        return fail(`SOL insuficient în portofel: ${balanceSol.toFixed(4)} (trebuie ${amount} + ${MIN_SOL_FOR_FEES} rezervă pentru taxe).`);
+    }
 
     const { positions, error } = await listSweepLendPositions(owner);
     if (error) return fail(`Nu pot citi pozițiile Lend: ${error}`);
@@ -358,7 +377,23 @@ async function recordRun(userId: string, bot: (typeof LADDER_RUN_BOTS)[number], 
     }
 }
 
-export async function syncLadderForAllUsers(trigger: "automat" | "manual" | "extern" = "extern"): Promise<{ userId: string; filled: number; deposit: string | null }[]> {
+/** Emails (at most every 6 h) when the bot wallet's SOL is under the reserve. Never throws. */
+async function checkLowSol(userId: string, wallet: PublicKey): Promise<void> {
+    try {
+        const connection = new Connection(getRpcUrl(), "confirmed");
+        const balance = Number(await connection.getBalance(wallet, "confirmed")) / 1e9;
+        if (balance < MIN_SOL_FOR_FEES) {
+            await sendLadderAlert(userId, "LOW_SOL", `SOL sub rezervă în portofelul botului (${balance.toFixed(3)} SOL)`, [
+                `Portofelul botului are ${balance.toFixed(4)} SOL, sub rezerva de ${MIN_SOL_FOR_FEES} SOL păstrată pentru taxe și chirii de conturi.`,
+                `Alimentează-l cu SOL ca ordinele și depunerile în colateral să nu se blocheze.`,
+            ]);
+        }
+    } catch (e) {
+        console.warn("[ladder] SOL balance check failed:", e instanceof Error ? e.message : e);
+    }
+}
+
+export async function syncLadderForAllUsers(trigger: OrdersSyncTrigger = "extern", opts: { quiet?: boolean } = {}): Promise<{ userId: string; filled: number; deposit: string | null }[]> {
     const rows = await db.solanaLadderPlan.findMany({ select: { userId: true } });
     const users = [...new Set(rows.map((r) => r.userId))];
     const out: { userId: string; filled: number; deposit: string | null }[] = [];
@@ -376,6 +411,9 @@ export async function syncLadderForAllUsers(trigger: "automat" | "manual" | "ext
             out.push({ userId, filled, deposit: dep });
             const open = await db.solanaLadderOrder.count({ where: { userId, status: "PLACED" } });
             const failedDeposit = dep !== null && /eșu|eroare|error|fail/i.test(dep);
+            await checkLowSol(userId, keypair.publicKey);
+            // Fast-mode runs (every minute near an order) are only written down when something happened.
+            if (opts.quiet && filled === 0 && !dep) continue;
             await recordRun(
                 userId,
                 "LADDER_SYNC",

@@ -8,7 +8,7 @@ import { reconcilePolygonOrdersForSettings } from "./polygon/reverse-dca";
  * reconcile compares its open orders with Jupiter / 1inch in ONE batched call and settles the ones that filled
  * (same code, emails and notifications as the daily run). It never buys or places a new order. At most once an hour.
  */
-export type OrdersSyncTrigger = "automat" | "manual" | "extern";
+export type OrdersSyncTrigger = "github" | "cloudflare" | "cronjob" | "manual" | "extern";
 
 interface BotCheck {
     label: string;

@@ -625,13 +625,13 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                         {runs.map((r) => (
                             <li key={r.id} className={cn("break-words", r.status === "error" ? "text-red-300" : r.status === "warn" ? "text-amber-300" : "text-muted")}>
                                 {(() => {
-                                    const m = (r.message ?? "ok").match(/^\[(automat|manual|extern)\] (.*)$/s);
-                                    const how = r.kind === "DAILY" ? "zilnic" : m ? m[1] : "sync";
+                                    const m = (r.message ?? "ok").match(/^\[(automat|github|cloudflare|cronjob|manual|extern)\] (.*)$/s);
+                                    const how = r.kind === "DAILY" ? "zilnic" : m ? (m[1] === "automat" ? "github" : m[1] === "cronjob" ? "cron-job.org" : m[1]) : "sync";
                                     const what = r.kind === "BOTS" ? "ordine boți" : r.kind === "SYNC" ? "plan scădere" : "";
                                     return (
                                         <>
                                             <span className="text-faint">{format(new Date(r.at), "dd.MM HH:mm")}</span> ·{" "}
-                                            <span className={cn("rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide", how === "manual" ? "bg-sky-500/15 text-sky-300" : how === "automat" ? "bg-emerald-500/15 text-emerald-300" : "bg-white/10 text-faint")}>{how}</span> · {what && <span className="text-faint">{what} · </span>}{m ? m[2] : r.message ?? "ok"}
+                                            <span className={cn("rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide", how === "manual" ? "bg-sky-500/15 text-sky-300" : how === "github" ? "bg-emerald-500/15 text-emerald-300" : how === "cloudflare" ? "bg-orange-500/15 text-orange-300" : how === "cron-job.org" ? "bg-violet-500/15 text-violet-300" : "bg-white/10 text-faint")}>{how}</span> · {what && <span className="text-faint">{what} · </span>}{m ? m[2] : r.message ?? "ok"}
                                         </>
                                     );
                                 })()}

@@ -1,0 +1,10 @@
+name = "ladder-trigger"
+main = "worker.js"
+compatibility_date = "2026-01-01"
+
+[triggers]
+crons = ["* * * * *"]
+
+# Variables are set in the Cloudflare dashboard (or with `wrangler secret put CRON_SECRET`):
+#   APP_URL = https://www.evama.net
+#   CRON_SECRET = (the same value as in Vercel)

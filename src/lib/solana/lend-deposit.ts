@@ -128,7 +128,35 @@ export interface PreparedDeposit {
     simulation: DepositSimulation;
 }
 
-async function buildAndSimulate(connection: Connection, keypair: Keypair, instructions: TransactionInstruction[], tables: AddressLookupTableAccount[], variant: "direct" | "wrapped") {
+const COMPUTE_BUDGET_PROGRAM = new PublicKey("ComputeBudget111111111111111111111111111111");
+const MIN_PRIORITY_MICRO_LAMPORTS = 2_000;
+const MAX_PRIORITY_MICRO_LAMPORTS = 300_000; // at most ~0.0004 SOL for a 1.4M-unit transaction
+
+/** Priority fee (micro-lamports per compute unit): the 75th percentile of recently paid non-zero fees, kept in a safe range. */
+async function dynamicPriorityFee(connection: Connection): Promise<number> {
+    try {
+        const recent = await connection.getRecentPrioritizationFees();
+        const paid = recent.map((r) => Number(r.prioritizationFee)).filter((n) => n > 0).sort((a, b) => a - b);
+        if (paid.length === 0) return MIN_PRIORITY_MICRO_LAMPORTS;
+        const p75 = paid[Math.min(paid.length - 1, Math.floor(paid.length * 0.75))];
+        return Math.max(MIN_PRIORITY_MICRO_LAMPORTS, Math.min(MAX_PRIORITY_MICRO_LAMPORTS, p75));
+    } catch {
+        return MIN_PRIORITY_MICRO_LAMPORTS;
+    }
+}
+
+/** Adds a SetComputeUnitPrice instruction so the transaction lands quickly in a busy market — unless one is already there. */
+async function withPriorityFee(connection: Connection, instructions: TransactionInstruction[]): Promise<TransactionInstruction[]> {
+    const hasPrice = instructions.some((i) => i.programId.equals(COMPUTE_BUDGET_PROGRAM) && i.data[0] === 3);
+    if (hasPrice) return instructions;
+    const data = Buffer.alloc(9);
+    data.writeUInt8(3, 0); // SetComputeUnitPrice
+    data.writeBigUInt64LE(BigInt(await dynamicPriorityFee(connection)), 1);
+    return [new TransactionInstruction({ programId: COMPUTE_BUDGET_PROGRAM, keys: [], data }), ...instructions];
+}
+
+async function buildAndSimulate(connection: Connection, keypair: Keypair, rawInstructions: TransactionInstruction[], tables: AddressLookupTableAccount[], variant: "direct" | "wrapped") {
+    const instructions = await withPriorityFee(connection, rawInstructions);
     const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
     const message = new TransactionMessage({ payerKey: keypair.publicKey, recentBlockhash: blockhash, instructions }).compileToV0Message(tables);
     const tx = new VersionedTransaction(message);

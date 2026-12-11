@@ -4,7 +4,8 @@ export const maxDuration = 300;
 import { NextRequest, NextResponse } from "next/server";
 import { syncLadderForAllUsers } from "@/lib/solana/ladder";
 import { expirePageCache } from "@/lib/page-cache";
-import { syncAllBotOrders } from "@/lib/orders-sync";
+import { syncAllBotOrders, type OrdersSyncTrigger } from "@/lib/orders-sync";
+import { ladderPace } from "@/lib/solana/ladder-pace";
 
 /**
  * Light sync for the Solana ladder: settles executed limit buys and deposits their SOL as collateral right away.
@@ -21,8 +22,18 @@ export async function GET(req: NextRequest) {
 
     // Who started this run: GitHub passes its event name (schedule / workflow_dispatch); anything else = external.
     const t = req.nextUrl.searchParams.get("trigger");
-    const trigger = t === "schedule" ? "automat" : t === "workflow_dispatch" ? "manual" : "extern";
-    const results = await syncLadderForAllUsers(trigger);
+    const ua = req.headers.get("user-agent") ?? "";
+    const trigger: OrdersSyncTrigger =
+        t === "schedule" ? "github" : t === "workflow_dispatch" ? "manual" : t === "cloudflare" ? "cloudflare" : t === "cronjob" || /cron-job\.org/i.test(ua) ? "cronjob" : "extern";
+    // ?smart=1 (the every-minute Cloudflare trigger): only really run when the market is near an order, or when the
+    // other triggers have been quiet for a while. Otherwise answer at once and do nothing.
+    let quiet = false;
+    if (req.nextUrl.searchParams.get("smart") === "1") {
+        const pace = await ladderPace();
+        if (!pace.run) return NextResponse.json({ skipped: true, reason: pace.reason });
+        quiet = pace.near;
+    }
+    const results = await syncLadderForAllUsers(trigger, { quiet });
     // Same pass also checks the open orders of the Solana, EVA, GEODNET and MYST bots (settles fills; never buys).
     let bots: Awaited<ReturnType<typeof syncAllBotOrders>> = [];
     try {
