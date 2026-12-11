@@ -18,6 +18,7 @@ import {
     type LadderPlanInput,
 } from "@/app/actions/solana-ladder";
 import { computeLadder } from "@/lib/solana/ladder-levels";
+import { NearestOrdersCards, type NearOrder } from "@/components/ui/NearestOrdersCards";
 
 const usd = (n: number | null | undefined, d = 2) => (n === null || n === undefined ? "—" : `$${n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`);
 const sol = (n: number | null | undefined) => (n === null || n === undefined ? "—" : n.toLocaleString("en-US", { maximumFractionDigits: 4 }));
@@ -268,6 +269,7 @@ export function LadderClient({ data }: { data: LadderPageData }) {
         };
     }, []);
 
+    const [mountedAt] = useState(() => Date.now()); // fixed at mount — keeps render pure
     const [pending, start] = useTransition();
     const [message, setMessage] = useState<Msg>(null);
     const [expanded, setExpanded] = useState(false);
@@ -304,6 +306,30 @@ export function LadderClient({ data }: { data: LadderPageData }) {
     const avg = data.solBought > 0 ? data.spentUsd / data.solBought : null;
     const failedDeposits = orders.filter((o) => o.status === "FILLED" && o.depositStatus === "FAILED").length;
     const waitingSol = orders.filter((o) => o.status === "FILLED" && (o.depositStatus === "PENDING" || o.depositStatus === "FAILED" || o.depositStatus.startsWith("DEPOSITING"))).reduce((s, o) => s + (o.solReceived ?? 0), 0);
+
+    // The 6 resting buy orders closest to the current price, i.e. the ones that would fill first.
+    const nearest = useMemo<NearOrder[]>(() => {
+        if (!priceNow) return [];
+        return orders
+            .filter((o) => o.status === "PLACED" && o.limitPriceUsd > 0)
+            .map((o) => ({ o, gap: Math.abs(o.limitPriceUsd / priceNow - 1), plan: planById.get(o.planId ?? "") }))
+            .sort((a, b) => a.gap - b.gap)
+            .slice(0, 6)
+            .map(({ o, plan }) => {
+                const days = Math.floor((mountedAt - new Date(o.createdAt).getTime()) / 86_400_000);
+                return {
+                    key: o.id,
+                    size: `${plan?.plan.name ?? "Plan"} · ${usd(o.amountUsd)}`,
+                    ageLabel: `nivel ${o.levelIndex + 1} · ${days <= 0 ? "azi" : days === 1 ? "de 1 zi" : `de ${days} zile`}`,
+                    fromLabel: "Ancoră plan",
+                    from: plan?.plan.anchorPriceUsd ?? priceNow,
+                    target: o.limitPriceUsd,
+                    current: priceNow,
+                    lastLabel: "Primești",
+                    lastValue: `${sol(o.solPlanned)} SOL`,
+                };
+            });
+    }, [orders, priceNow, planById, mountedAt]);
 
     const valueNow = priceNow ? data.solBought * priceNow : null;
     const pnl = valueNow !== null ? valueNow - data.spentUsd : null;
@@ -396,6 +422,8 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                 <Card className="p-4"><div className="text-xs text-faint">SOL cumpărat</div><div className="text-lg text-foreground">{sol(data.solBought)}</div><div className="text-xs text-faint">{avg ? `preț mediu ${usd(avg)}` : "—"}</div></Card>
                 <Card className="p-4"><div className="text-xs text-faint">SOL depus în colateral</div><div className="text-lg text-foreground">{sol(data.solDeposited)}</div><div className="text-xs text-faint">{waitingSol > 0 ? `${sol(waitingSol)} în așteptare` : ""}</div></Card>
             </div>
+
+            <NearestOrdersCards reverse title="Cele mai apropiate 6 ordine de execuție" fmt={(n) => usd(n)} orders={nearest} />
 
             {filled.length > 0 && (
                 <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
