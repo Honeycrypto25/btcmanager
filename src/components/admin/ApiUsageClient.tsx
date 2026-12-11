@@ -75,7 +75,7 @@ function CountedNote({ u }: { u: CountedUsage }) {
 }
 
 export function ApiUsageClient({ report }: { report: ApiUsageReport }) {
-    const { oneinch, jupiter, alchemy } = report;
+    const { oneinch, jupiter, alchemy, neon } = report;
     const chains = Object.entries(oneinch.byChain).sort((a, b) => b[1] - a[1]);
     return (
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
@@ -137,6 +137,33 @@ export function ApiUsageClient({ report }: { report: ApiUsageReport }) {
                                 completă a lunii e în contul Alchemy.
                             </p>
                         )}
+                    </>
+                )}
+            </Card>
+
+            <Card>
+                <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 className="text-base font-medium text-foreground">Neon (baza de date)</h2>
+                    <span className="text-xs text-muted">Ore de compute (CU-ore){neon.periodStart ? ` · perioada începută pe ${neon.periodStart}` : ""} · plafon gratuit {neon.limitCuHours} CU-ore/lună</span>
+                </div>
+                {!neon.configured ? (
+                    <p className="text-sm text-muted">
+                        Lipsește <code className="rounded bg-white/[0.06] px-1.5 py-0.5 text-xs">NEON_API_KEY</code> în Vercel. Creează o cheie în Neon (Account settings → API keys) și adaug-o ca variabilă de mediu. Proiectul e citit după{" "}
+                        <code className="rounded bg-white/[0.06] px-1.5 py-0.5 text-xs">NEON_PROJECT_ID</code> (implicit steep-river-75618245).
+                    </p>
+                ) : neon.error && neon.days.length === 0 && neon.periodCuHours === 0 ? (
+                    <p className="text-sm text-red-300">Nu am putut citi consumul: {neon.error}</p>
+                ) : (
+                    <>
+                        {neon.error && <p className="mb-3 text-xs text-amber-300">Ultima citire de la Neon a eșuat ({neon.error}); mai jos sunt zilele deja salvate.</p>}
+                        <Quota used={Math.round(neon.periodCuHours * 10) / 10} limit={neon.limitCuHours} unit="CU-ore" pace={neon.monthlyPace ? Math.round(neon.monthlyPace) : undefined} />
+                        <div className="my-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+                            <Stat label="Ore active azi" value={`${neon.activeHoursToday.toFixed(1)} h`} hint="din 24 — aproape 24 = baza nu mai adoarme" />
+                            <Stat label="Media ultimelor zile" value={neon.days.length ? `${(neon.days.slice(-7).reduce((a, d) => a + d.hours, 0) / Math.min(7, neon.days.length)).toFixed(1)} h/zi` : "—"} />
+                            <Stat label="Folosit în perioadă" value={`${neon.periodCuHours.toFixed(1)} CU-ore`} />
+                        </div>
+                        {neon.days.length > 0 && <DailyBars data={neon.days.map((d) => ({ label: shortDay(d.day), "Ore active": Math.round(d.hours * 10) / 10 }))} series={["Ore active"]} />}
+                        {neon.recordedSince && <p className="mt-3 text-[11px] text-muted">Citirile se salvează zilnic începând cu {neon.recordedSince}; graficul apare după a doua zi de citiri.</p>}
                     </>
                 )}
             </Card>
