@@ -158,7 +158,7 @@ export function ApiUsageClient({ report }: { report: ApiUsageReport }) {
                         {neon.error && <p className="mb-3 text-xs text-amber-300">Ultima citire de la Neon a eșuat ({neon.error}); mai jos sunt zilele deja salvate.</p>}
                         <Quota used={Math.round(neon.periodCuHours * 10) / 10} limit={neon.limitCuHours} unit="CU-ore" pace={neon.monthlyPace ? Math.round(neon.monthlyPace) : undefined} />
                         <div className="my-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                            <Stat label="Ore active azi" value={`${neon.activeHoursToday.toFixed(1)} h`} hint="din 24 — aproape 24 = baza nu mai adoarme" />
+                            <Stat label="Ore active azi" value={neon.activeHoursToday === null ? "—" : `${neon.activeHoursToday.toFixed(1)} h`} hint="din 24 — aproape 24 = baza nu mai adoarme" />
                             <Stat label="Media ultimelor zile" value={neon.days.length ? `${(neon.days.slice(-7).reduce((a, d) => a + d.hours, 0) / Math.min(7, neon.days.length)).toFixed(1)} h/zi` : "—"} />
                             <Stat label="Folosit în perioadă" value={`${neon.periodCuHours.toFixed(1)} CU-ore`} />
                         </div>

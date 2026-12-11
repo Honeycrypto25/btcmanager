@@ -52,7 +52,7 @@ export interface ApiUsageReport {
         days: { day: string; hours: number }[]; // active compute hours per day (derived from stored daily readings)
         periodCuHours: number; // compute-unit hours used in the current Neon billing period
         limitCuHours: number;
-        activeHoursToday: number;
+        activeHoursToday: number | null;
         monthlyPace: number; // CU-hours projected for a month
         recordedSince: string | null;
         periodStart: string | null;
@@ -213,7 +213,7 @@ async function loadNeon(now: Date): Promise<ApiUsageReport["neon"]> {
         days: days.slice(1), // the first stored reading has no previous day to subtract
         periodCuHours,
         limitCuHours: NEON_LIMIT_CU_HOURS,
-        activeHoursToday: days.length ? days[days.length - 1].hours : 0,
+        activeHoursToday: days.length > 1 ? days[days.length - 1].hours : null, // needs a previous day to subtract
         monthlyPace,
         recordedSince: first ? dayKey(first.day) : null,
         periodStart: snap.periodStart,
