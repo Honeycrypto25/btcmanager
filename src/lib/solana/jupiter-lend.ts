@@ -4,6 +4,7 @@ import { JUPITER_API_BASE } from "./constants";
 import { getPriceLevelHistory } from "./lend-price-history";
 import { readLendSnapshots, recordLendSnapshots } from "./lend-snapshots";
 import { getLendExtras, type LendExtras } from "./lend-extras";
+import { chainLendTransactions, solPriceAt } from "./lend-chain-history";
 
 /**
  * Read-only view of Jupiter Lend borrow positions (the position NFTs from
@@ -245,6 +246,7 @@ export interface LendAction {
     at: string; // ISO
     signature: string;
     signer: string; // wallet that signed the transaction
+    source?: "fluid" | "chain"; // chain = read from Solana because Fluid's history does not list it (yet)
     status: string;
     collateralIn: number; // token units
     collateralOut: number;
@@ -308,6 +310,7 @@ function toAction(r: RawAction, colDec: number, debtDec: number): LendAction {
         at: String(r.createdAt ?? ""),
         signature: String(r.signature ?? ""),
         signer: String(r.signer ?? ""),
+        source: "fluid",
         status: String(r.status ?? ""),
         collateralIn: n("token0Collateral") / 10 ** colDec,
         collateralOut: n("token0CollateralRefund") / 10 ** colDec,
@@ -432,6 +435,57 @@ export function interestCurve(p: LendPosition, actions: LendAction[], interest: 
 }
 
 /**
+ * Lend operations that are on the chain but missing from Fluid's history, as history rows (never throws).
+ * Needs SOL collateral and USDC debt (the amounts are read as the wallet's SOL / USDC balance change).
+ */
+async function chainActionsFor(p: LendPosition, fluid: LendAction[], wallets: string[]): Promise<LendAction[]> {
+    try {
+        if (!/^w?sol$/i.test(p.collateral.symbol) || !/^usdc$/i.test(p.debt.symbol)) return [];
+        const ok = fluid.filter((a) => a.status === "success" && a.signature);
+        const dep = ok.find((a) => a.type === "deposit");
+        const pay = ok.find((a) => a.type === "payback");
+        if (!dep || !pay) return [];
+        const newest = ok.reduce((m, a) => Math.max(m, new Date(a.at).getTime() || 0), 0);
+        const signers = [...ok].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 6).map((a) => a.signer).filter(Boolean);
+        const scan = Array.from(new Set([p.owner, ...wallets, ...signers])).slice(0, 4);
+        const txs = await chainLendTransactions(scan, new Set(fluid.map((a) => a.signature)), [dep.signature, pay.signature], newest - 60_000);
+        const rows: LendAction[] = [];
+        let n = 0;
+        for (const t of txs) {
+            const colIn = t.solDelta < -0.0005 ? -t.solDelta : 0;
+            const colOut = t.solDelta > 0.0005 ? t.solDelta : 0;
+            const borrow = t.usdcDelta > 0.01 ? t.usdcDelta : 0;
+            const payback = t.usdcDelta < -0.01 ? -t.usdcDelta : 0;
+            if (!colIn && !colOut && !borrow && !payback) continue;
+            const px = colIn || colOut ? (await solPriceAt(new Date(t.at).getTime())) ?? p.collateral.priceUsd : p.collateral.priceUsd;
+            const hasCol = colIn > 0 || colOut > 0;
+            const hasDebt = borrow > 0 || payback > 0;
+            rows.push({
+                id: -(1_000_000 + n++),
+                type: hasCol && hasDebt ? "multiply" : colIn ? "deposit" : colOut ? "withdraw" : borrow ? "borrow" : "payback",
+                at: t.at,
+                signature: t.signature,
+                signer: t.wallet,
+                source: "chain",
+                status: "success",
+                collateralIn: colIn,
+                collateralOut: colOut,
+                debtIn: borrow ? borrow : payback ? -payback : 0, // Fluid reports a payback as a negative debt amount
+                debtOut: 0,
+                collateralInUsd: colIn * px,
+                collateralOutUsd: colOut * px,
+                debtInUsd: borrow ? borrow : payback ? -payback : 0,
+                debtOutUsd: 0,
+            });
+        }
+        return rows;
+    } catch (err) {
+        console.warn("[jupiter-lend] chain history failed:", (err as Error).message);
+        return [];
+    }
+}
+
+/**
  * Positions + history + interest + own recorded rates. History failing never
  * hides the positions. `record` writes a (throttled) snapshot of today's rates —
  * only the Împrumuturi page and the daily cron ask for it.
@@ -448,7 +502,9 @@ export async function getLendOverview(opts: { record?: boolean } = {}): Promise<
                 getLendExtras(p.vaultId, p.id, p.collateral.priceUsd),
             ]);
             try {
-                const actions = await fetchActions(p.vaultId, p.id, p.decimals.collateral, p.decimals.debt);
+                const fluidActions = await fetchActions(p.vaultId, p.id, p.decimals.collateral, p.decimals.debt);
+                // Fluid's indexer can fall behind: add what the chain shows for this position (only when it is the only one).
+                const actions = base.positions.length === 1 ? [...(await chainActionsFor(p, fluidActions, base.wallets)), ...fluidActions].sort((a, b) => (a.at < b.at ? 1 : -1)) : fluidActions;
                 const interest = computeInterest(p, actions);
                 return { ...p, actions, interest, curve: interestCurve(p, actions, interest), snapshots, liqHistory, extras };
             } catch (err) {
