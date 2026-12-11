@@ -12,6 +12,10 @@ const ONEINCH_CYCLE_START_DAY = Number(process.env.ONEINCH_CYCLE_START_DAY) || 2
 const ALCHEMY_LIMIT = Number(process.env.ALCHEMY_MONTHLY_CU_LIMIT) || 30_000_000;
 // Neon free plan: 100 compute-unit hours per project per month.
 const NEON_LIMIT_CU_HOURS = Number(process.env.NEON_MONTHLY_CU_HOURS) || 100;
+// Cloudflare Workers free plan: 100,000 requests per day.
+const CF_DAILY_LIMIT = Number(process.env.CLOUDFLARE_DAILY_REQUEST_LIMIT) || 100_000;
+const CF_ACCOUNT_ID = (process.env.CLOUDFLARE_ACCOUNT_ID ?? "6263d0aab4423208d546973fe3b2044a").trim();
+const CF_WORKER = (process.env.CLOUDFLARE_WORKER_NAME ?? "ladder-trigger").trim();
 const NEON_PROJECT_ID = (process.env.NEON_PROJECT_ID ?? "steep-river-75618245").trim();
 
 export interface UsageDay {
@@ -45,6 +49,17 @@ export interface ApiUsageReport {
         monthlyPace: number;
         recordedSince: string | null; // first day stored — Alchemy's free plan only returns the last couple of days
         monthStart: string;
+    };
+    cloudflare: {
+        configured: boolean;
+        error: string | null;
+        worker: string;
+        days: { day: string; requests: number; errors: number; subrequests: number }[]; // last 30 days (UTC), oldest first
+        today: number;
+        last7: number;
+        last30: number;
+        errors30: number;
+        dailyLimit: number;
     };
     neon: {
         configured: boolean;
@@ -191,6 +206,68 @@ export async function snapshotNeonUsage(now = new Date()): Promise<{ configured:
     }
 }
 
+/**
+ * Requests of the Cloudflare Worker that triggers the ladder, read from Cloudflare's GraphQL Analytics API
+ * (needs CLOUDFLARE_API_TOKEN — an API token with "Account Analytics: Read"). Cached for 10 minutes.
+ */
+const fetchCloudflareDays = unstable_cache(
+    async (fromIso: string, toIso: string): Promise<{ day: string; requests: number; errors: number; subrequests: number }[]> => {
+        const query = `query ($acc: String!, $from: Time!, $to: Time!, $name: String!) {
+  viewer { accounts(filter: { accountTag: $acc }) {
+    workersInvocationsAdaptive(limit: 1000, filter: { datetime_geq: $from, datetime_leq: $to, scriptName: $name }, orderBy: [date_ASC]) {
+      dimensions { date }
+      sum { requests errors subrequests }
+    }
+  } }
+}`;
+        const res = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+            method: "POST",
+            headers: { Authorization: `Bearer ${(process.env.CLOUDFLARE_API_TOKEN ?? "").trim()}`, "Content-Type": "application/json" },
+            body: JSON.stringify({ query, variables: { acc: CF_ACCOUNT_ID, from: fromIso, to: toIso, name: CF_WORKER } }),
+            cache: "no-store",
+            signal: AbortSignal.timeout(10_000),
+        });
+        const text = await res.text();
+        if (!res.ok) throw new Error(`Cloudflare a răspuns ${res.status}: ${text.slice(0, 200)}`);
+        const json = JSON.parse(text) as {
+            errors?: { message: string }[] | null;
+            data?: { viewer?: { accounts?: { workersInvocationsAdaptive?: { dimensions: { date: string }; sum: { requests: number; errors: number; subrequests: number } }[] }[] } };
+        };
+        if (json.errors?.length) throw new Error(json.errors.map((e) => e.message).join("; ").slice(0, 200));
+        const rows = json.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive ?? [];
+        const byDay = new Map<string, { requests: number; errors: number; subrequests: number }>();
+        for (const r of rows) {
+            const cur = byDay.get(r.dimensions.date) ?? { requests: 0, errors: 0, subrequests: 0 };
+            cur.requests += r.sum.requests;
+            cur.errors += r.sum.errors;
+            cur.subrequests += r.sum.subrequests;
+            byDay.set(r.dimensions.date, cur);
+        }
+        return [...byDay.entries()].map(([day, v]) => ({ day, ...v }));
+    },
+    ["cloudflare-worker-days"],
+    { revalidate: 600 },
+);
+
+async function loadCloudflare(now: Date): Promise<ApiUsageReport["cloudflare"]> {
+    const base = { worker: CF_WORKER, dailyLimit: CF_DAILY_LIMIT };
+    const empty = { days: [], today: 0, last7: 0, last30: 0, errors30: 0 };
+    if (!process.env.CLOUDFLARE_API_TOKEN) return { configured: false, error: null, ...empty, ...base };
+    try {
+        const from = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - 29));
+        const to = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59));
+        const got = new Map((await fetchCloudflareDays(from.toISOString(), to.toISOString())).map((d) => [d.day, d]));
+        const days = Array.from({ length: 30 }, (_, i) => {
+            const day = dayKey(new Date(from.getTime() + i * DAY));
+            return { day, requests: got.get(day)?.requests ?? 0, errors: got.get(day)?.errors ?? 0, subrequests: got.get(day)?.subrequests ?? 0 };
+        });
+        const sum = (list: typeof days, k: "requests" | "errors") => list.reduce((a, d) => a + d[k], 0);
+        return { configured: true, error: null, days, today: days[days.length - 1].requests, last7: sum(days.slice(-7), "requests"), last30: sum(days, "requests"), errors30: sum(days, "errors"), ...base };
+    } catch (err) {
+        return { configured: true, error: err instanceof Error ? err.message : String(err), ...empty, ...base };
+    }
+}
+
 async function loadNeon(now: Date): Promise<ApiUsageReport["neon"]> {
     const snap = await snapshotNeonUsage(now);
     const rows = await db.apiUsageDaily.findMany({ where: { provider: "neon", bucket: "act_s", day: { gte: new Date(now.getTime() - 40 * DAY) } }, orderBy: { day: "asc" } });
@@ -238,11 +315,12 @@ export async function getApiUsageReport(): Promise<ApiUsageReport> {
     const now = new Date();
     const cycle = oneInchCycle(now);
     const from = new Date(Math.min(now.getTime() - 30 * DAY, cycle.start.getTime()));
-    const [rows, firsts, alchemy, neon] = await Promise.all([
+    const [rows, firsts, alchemy, neon, cloudflare] = await Promise.all([
         db.apiUsageDaily.findMany({ where: { day: { gte: from } }, orderBy: { day: "asc" } }),
         db.apiUsageDaily.groupBy({ by: ["provider"], _min: { day: true } }),
         loadAlchemy(now),
         loadNeon(now),
+        loadCloudflare(now),
     ]);
     const first = (p: string) => firsts.find((f) => f.provider === p)?._min.day ?? null;
     const oneinchRows = rows.filter((r) => r.provider === "1inch");
@@ -271,5 +349,6 @@ export async function getApiUsageReport(): Promise<ApiUsageReport> {
         jupiter: summarize(jupiterRows, now, (b) => b, first("jupiter")),
         alchemy,
         neon,
+        cloudflare,
     };
 }

@@ -26,7 +26,8 @@ export default {
 };
 
 async function getJson(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+  // Coinbase's exchange API refuses requests without a User-Agent.
+  const res = await fetch(url, { headers: { "user-agent": "ladder-trigger" }, signal: AbortSignal.timeout(8000) });
   if (!res.ok) throw new Error(`${res.status} ${url}`);
   return res.json();
 }
@@ -41,13 +42,23 @@ async function solPrice() {
 
 async function high72h() {
   if (hist.high !== null && Date.now() - hist.at < 10 * 60_000) return hist.high;
+  let high = NaN;
   try {
     const k = await getJson("https://data-api.binance.vision/api/v3/klines?symbol=SOLUSDT&interval=1h&limit=72");
-    const high = Math.max(...k.map((c) => Number(c[2])));
-    if (Number.isFinite(high) && high > 0) hist = { high, at: Date.now() };
+    high = Math.max(...k.map((c) => Number(c[2])));
   } catch (err) {
-    console.warn("klines failed:", String(err));
+    console.warn("binance klines failed:", String(err));
   }
+  if (!(high > 0)) {
+    try {
+      // Coinbase hourly candles, newest first: [time, low, high, open, close, volume]
+      const k = await getJson("https://api.exchange.coinbase.com/products/SOL-USD/candles?granularity=3600");
+      high = Math.max(...k.slice(0, 72).map((c) => Number(c[2])));
+    } catch (err) {
+      console.warn("coinbase candles failed:", String(err));
+    }
+  }
+  if (Number.isFinite(high) && high > 0) hist = { high, at: Date.now() };
   return hist.high;
 }
 

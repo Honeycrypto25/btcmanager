@@ -75,7 +75,7 @@ function CountedNote({ u }: { u: CountedUsage }) {
 }
 
 export function ApiUsageClient({ report }: { report: ApiUsageReport }) {
-    const { oneinch, jupiter, alchemy, neon } = report;
+    const { oneinch, jupiter, alchemy, neon, cloudflare } = report;
     const chains = Object.entries(oneinch.byChain).sort((a, b) => b[1] - a[1]);
     return (
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
@@ -137,6 +137,33 @@ export function ApiUsageClient({ report }: { report: ApiUsageReport }) {
                                 completă a lunii e în contul Alchemy.
                             </p>
                         )}
+                    </>
+                )}
+            </Card>
+
+            <Card>
+                <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+                    <h2 className="text-base font-medium text-foreground">Cloudflare Worker ({cloudflare.worker})</h2>
+                    <span className="text-xs text-muted">Invocări pe zi (UTC) · plafon gratuit {nf.format(cloudflare.dailyLimit)} pe zi</span>
+                </div>
+                {!cloudflare.configured ? (
+                    <p className="text-sm text-muted">
+                        Lipsește <code className="rounded bg-white/[0.06] px-1.5 py-0.5 text-xs">CLOUDFLARE_API_TOKEN</code> în Vercel. În Cloudflare: My Profile → API Tokens → Create Token → Custom, cu permisiunea{" "}
+                        <em>Account → Account Analytics → Read</em>, doar pe contul tău. Contul și Worker-ul sunt citite după <code className="rounded bg-white/[0.06] px-1.5 py-0.5 text-xs">CLOUDFLARE_ACCOUNT_ID</code> și{" "}
+                        <code className="rounded bg-white/[0.06] px-1.5 py-0.5 text-xs">CLOUDFLARE_WORKER_NAME</code> (implicit contul tău și ladder-trigger).
+                    </p>
+                ) : cloudflare.error ? (
+                    <p className="text-sm text-red-300">Nu am putut citi consumul: {cloudflare.error}</p>
+                ) : (
+                    <>
+                        <Quota used={cloudflare.today} limit={cloudflare.dailyLimit} unit="invocări azi" />
+                        <div className="my-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                            <Stat label="Azi" value={nf.format(cloudflare.today)} hint="se adună minut cu minut (max 1.440/zi)" />
+                            <Stat label="Ultimele 7 zile" value={nf.format(cloudflare.last7)} />
+                            <Stat label="Ultimele 30 de zile" value={nf.format(cloudflare.last30)} />
+                            <Stat label="Erori · 30 zile" value={nf.format(cloudflare.errors30)} />
+                        </div>
+                        <DailyBars data={cloudflare.days.map((d) => ({ label: shortDay(d.day), Invocări: d.requests }))} series={["Invocări"]} />
                     </>
                 )}
             </Card>
