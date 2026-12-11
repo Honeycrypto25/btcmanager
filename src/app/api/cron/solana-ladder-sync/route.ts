@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { syncLadderForAllUsers } from "@/lib/solana/ladder";
 import { expirePageCache } from "@/lib/page-cache";
 import { syncAllBotOrders, type OrdersSyncTrigger } from "@/lib/orders-sync";
+import { db } from "@/lib/db";
 import { ladderPace } from "@/lib/solana/ladder-pace";
 
 /**
@@ -27,7 +28,8 @@ export async function GET(req: NextRequest) {
         t === "schedule" ? "github" : t === "workflow_dispatch" ? "manual" : t === "cloudflare" ? "cloudflare" : t === "cronjob" || /cron-job\.org/i.test(ua) ? "cronjob" : "extern";
     // ?smart=1 (the every-minute Cloudflare trigger): only really run when the market is near an order, or when the
     // other triggers have been quiet for a while. Otherwise answer at once and do nothing.
-    let quiet = false;
+    // ?quiet=1 (the Cloudflare worker's near-order / price-drop runs): don't write a run-log row when nothing happened.
+    let quiet = req.nextUrl.searchParams.get("quiet") === "1";
     if (req.nextUrl.searchParams.get("smart") === "1") {
         const pace = await ladderPace();
         if (!pace.run) return NextResponse.json({ skipped: true, reason: pace.reason });
@@ -43,5 +45,13 @@ export async function GET(req: NextRequest) {
     }
     const changed = results.some((r) => r.filled > 0 || r.deposit !== null) || bots.some((u) => u.bots.some((b) => b.filled > 0 || b.cancelled > 0));
     if (changed) expirePageCache();
-    return NextResponse.json({ results, bots });
+    // Closest resting buy order (highest limit price): the Cloudflare worker uses it to know when to run faster.
+    let nearestLimit: number | null = null;
+    try {
+        const top = await db.solanaLadderOrder.aggregate({ where: { status: "PLACED" }, _max: { limitPriceUsd: true } });
+        nearestLimit = top._max.limitPriceUsd !== null ? Number(top._max.limitPriceUsd) : null;
+    } catch (e) {
+        console.error("nearestLimit failed", e);
+    }
+    return NextResponse.json({ results, bots, nearestLimit });
 }

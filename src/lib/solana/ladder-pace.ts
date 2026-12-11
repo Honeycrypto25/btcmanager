@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { getSolPriceUsd } from "./jupiter";
 
 /**
- * How often the ladder should really be synced when an external trigger calls every minute (?smart=1).
+ * (Legacy, no longer used by the Cloudflare worker, which now decides on its own.) How often the ladder should be synced when an external trigger calls every minute (?smart=1).
  *  - Calm market: at most one sync every NORMAL_GAP_MIN minutes (the other triggers — GitHub, cron-job.org — keep
  *    their own 30-minute rhythm; this one fills in if they miss).
  *  - Near an order: when the SOL price is within LADDER_FAST_PCT percent (default 4) above the closest resting buy

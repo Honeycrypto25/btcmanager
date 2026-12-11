@@ -1,13 +1,13 @@
 name: Solana ladder sync
 
-# Every 30 minutes: settle executed ladder orders and deposit their SOL as collateral.
-# (48 runs/day x 30 days = ~1,440 billed minutes/month, inside GitHub's 2,000 free minutes for private repos.)
+# Every hour (the Cloudflare worker speeds up near an order or after a price drop): settle executed ladder orders and deposit their SOL as collateral.
+# (24 runs/day: well inside GitHub's 2,000 free minutes/month for private repos.)
 # GitHub may delay scheduled runs by a few minutes. Needs two repository secrets:
 #   APP_URL      e.g. https://your-domain.com   (no trailing slash)
 #   CRON_SECRET  the same value as the CRON_SECRET env var in Vercel
 on:
   schedule:
-    - cron: "11,41 * * * *"
+    - cron: "41 * * * *"
   workflow_dispatch:
 
 concurrency:
