@@ -2,8 +2,8 @@
 
 import React, { useState, useTransition } from "react";
 import { Card, Button } from "@/components/ui/core";
-import { Plus, Trash2, X, Building2 } from "lucide-react";
-import { createInvoiceCompany, deleteInvoiceCompany, type InvoiceCompanyInput } from "@/app/actions/invoices";
+import { Plus, Trash2, Pencil, X, Building2 } from "lucide-react";
+import { createInvoiceCompany, updateInvoiceCompany, deleteInvoiceCompany, type InvoiceCompanyInput } from "@/app/actions/invoices";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 
 interface CompanyRow extends InvoiceCompanyInput {
@@ -31,9 +31,25 @@ export function InvoiceCompaniesClient({ initialCompanies }: { initialCompanies:
     const isAdmin = useIsAdmin();
     const [companies, setCompanies] = useState(initialCompanies);
     const [showForm, setShowForm] = useState(false);
+    const [editingId, setEditingId] = useState<string | null>(null);
     const [form, setForm] = useState<InvoiceCompanyInput>(emptyForm);
     const [isPending, startTransition] = useTransition();
     const [error, setError] = useState<string | null>(null);
+
+    function openNew() {
+        setForm(emptyForm);
+        setEditingId(null);
+        setShowForm(true);
+        setError(null);
+    }
+
+    function openEdit(row: CompanyRow) {
+        const { id, ...rest } = row;
+        setForm({ ...rest });
+        setEditingId(id);
+        setShowForm(true);
+        setError(null);
+    }
 
     function submit() {
         if (!form.name.trim() || !form.address.trim() || !form.currency.trim()) {
@@ -43,9 +59,15 @@ export function InvoiceCompaniesClient({ initialCompanies }: { initialCompanies:
         setError(null);
         startTransition(async () => {
             try {
-                const created = await createInvoiceCompany(form);
-                setCompanies((prev) => [{ ...form, id: created.id, registrationNumber: created.registrationNumber ?? "" }, ...prev]);
+                if (editingId) {
+                    await updateInvoiceCompany(editingId, form);
+                    setCompanies((prev) => prev.map((c) => (c.id === editingId ? { ...form, id: editingId } : c)));
+                } else {
+                    const created = await createInvoiceCompany(form);
+                    setCompanies((prev) => [{ ...form, id: created.id, registrationNumber: created.registrationNumber ?? "" }, ...prev]);
+                }
                 setShowForm(false);
+                setEditingId(null);
                 setForm(emptyForm);
             } catch (e: any) {
                 setError(e.message || "A apărut o eroare.");
@@ -75,7 +97,7 @@ export function InvoiceCompaniesClient({ initialCompanies }: { initialCompanies:
                     <p className="text-muted text-sm">{companies.length} companii care emit facturi</p>
                 </div>
                 {isAdmin && (
-                    <Button variant="primary" onClick={() => { setForm(emptyForm); setShowForm(true); setError(null); }}>
+                    <Button variant="primary" onClick={openNew}>
                         <Plus className="w-4 h-4 mr-2" />
                         Companie nouă
                     </Button>
@@ -85,7 +107,7 @@ export function InvoiceCompaniesClient({ initialCompanies }: { initialCompanies:
             {showForm && (
                 <Card className="p-5 sm:p-6 border-primary/30">
                     <div className="flex items-center justify-between mb-4">
-                        <h3 className="text-sm font-bold text-muted uppercase tracking-wider">Companie nouă</h3>
+                        <h3 className="text-sm font-bold text-muted uppercase tracking-wider">{editingId ? "Editează companie" : "Companie nouă"}</h3>
                         <button onClick={() => setShowForm(false)} className="text-faint hover:text-foreground">
                             <X className="w-4 h-4" />
                         </button>
@@ -139,7 +161,7 @@ export function InvoiceCompaniesClient({ initialCompanies }: { initialCompanies:
                     {error && <p className="text-sm text-red-400 mt-3">{error}</p>}
                     <div className="flex gap-2 mt-4">
                         <Button variant="primary" onClick={submit} disabled={isPending}>{isPending ? "Se salvează..." : "Salvează"}</Button>
-                        <Button variant="ghost" onClick={() => setShowForm(false)}>Anulează</Button>
+                        <Button variant="ghost" onClick={() => { setShowForm(false); setEditingId(null); }}>Anulează</Button>
                     </div>
                 </Card>
             )}
@@ -171,9 +193,14 @@ export function InvoiceCompaniesClient({ initialCompanies }: { initialCompanies:
                                         <td className="px-6 py-4 text-sm text-muted">{c.currency}</td>
                                         <td className="px-6 py-4 text-right">
                                             {isAdmin && (
-                                                <button onClick={() => remove(c.id)} className="p-1.5 rounded-lg text-muted hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-opacity">
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
+                                                <div className="flex justify-end gap-1">
+                                                    <button onClick={() => openEdit(c)} title="Editează" className="p-1.5 rounded-lg text-muted hover:text-primary hover:bg-white/5 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                        <Pencil className="w-3.5 h-3.5" />
+                                                    </button>
+                                                    <button onClick={() => remove(c.id)} title="Șterge" className="p-1.5 rounded-lg text-muted hover:text-red-400 hover:bg-red-500/10 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                        <Trash2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                </div>
                                             )}
                                         </td>
                                     </tr>

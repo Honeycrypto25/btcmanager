@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { formatClientAddress } from "@/lib/invoices/address";
 import { buildInvoiceSeries, formatInvoiceNumber } from "@/lib/invoices/series";
 import { generateInvoicePdf, type InvoicePdfItem, type InvoicePdfVatTreatment } from "@/lib/invoices/pdf";
+import { companySnapshotOf, clientSnapshotOf, resolveCompany, resolveClient } from "@/lib/invoices/snapshot";
 import { buildInvoicePdfKey, uploadInvoicePdfObject, getSignedInvoicePdfUrl, deleteInvoicePdfObject } from "@/lib/r2/invoices";
 
 async function requireUserId(): Promise<string> {
@@ -64,6 +65,54 @@ export async function createInvoiceCompany(input: InvoiceCompanyInput) {
     const company = await db.invoiceCompany.create({
         data: {
             userId,
+            name: input.name.trim(),
+            representativeName: input.representativeName?.trim() ?? "",
+            registrationNumber: input.registrationNumber?.trim() || null,
+            vatNumber: input.vatNumber?.trim() ?? "",
+            address: input.address,
+            bankName: input.bankName?.trim() ?? "",
+            sortCode: input.sortCode?.trim() ?? "",
+            accountNumber: input.accountNumber?.trim() ?? "",
+            iban: input.iban?.trim().toUpperCase() ?? "",
+            currency: input.currency.toUpperCase(),
+            defaultVatRate: input.defaultVatRate,
+        },
+    });
+    revalidatePath("/invoicing");
+    revalidatePath("/invoicing/companies");
+    return company;
+}
+
+export async function updateInvoiceCompany(id: string, input: InvoiceCompanyInput) {
+    await requireAdmin();
+    const userId = await requireUserId();
+    const existing = await db.invoiceCompany.findUnique({ where: { id } });
+    if (!existing || existing.userId !== userId) throw new Error("Not found");
+
+    const duplicate = await db.invoiceCompany.findFirst({
+        where: {
+            userId,
+            id: { not: id },
+            OR: [
+                { name: { equals: input.name.trim(), mode: "insensitive" } },
+                ...(input.registrationNumber?.trim()
+                    ? [{ registrationNumber: { equals: input.registrationNumber.trim(), mode: "insensitive" as const } }]
+                    : []),
+            ],
+        },
+    });
+    if (duplicate) throw new Error("Există deja altă companie cu acest nume sau cod de înregistrare.");
+
+    // Freeze the current details on the invoices that don't have a copy yet,
+    // so this edit only applies to invoices issued from now on.
+    await db.invoice.updateMany({
+        where: { companyId: id, companySnapshot: null },
+        data: { companySnapshot: JSON.stringify(companySnapshotOf(existing)) },
+    });
+
+    const company = await db.invoiceCompany.update({
+        where: { id },
+        data: {
             name: input.name.trim(),
             representativeName: input.representativeName?.trim() ?? "",
             registrationNumber: input.registrationNumber?.trim() || null,
@@ -176,6 +225,12 @@ export async function updateInvoiceClient(id: string, input: InvoiceClientInput)
     });
     if (duplicate) throw new Error("Există deja un alt client cu acest nume sau email.");
 
+    // Same as for companies: invoices already issued keep the old details.
+    await db.invoice.updateMany({
+        where: { clientId: id, clientSnapshot: null },
+        data: { clientSnapshot: JSON.stringify(clientSnapshotOf(existing)) },
+    });
+
     const client = await db.invoiceClient.update({ where: { id }, data: buildClientData(userId, input) });
     revalidatePath("/invoicing");
     revalidatePath("/invoicing/clients");
@@ -266,29 +321,8 @@ async function regenerateAndUploadPdf(invoiceId: string, userId: string) {
             vatAmount: toPlainNumber(full.vatAmount),
             total: toPlainNumber(full.total),
         },
-        company: {
-            name: full.company.name,
-            representativeName: full.company.representativeName,
-            registrationNumber: full.company.registrationNumber ?? "",
-            vatNumber: full.company.vatNumber,
-            address: full.company.address,
-            bankName: full.company.bankName,
-            sortCode: full.company.sortCode,
-            accountNumber: full.company.accountNumber,
-            iban: full.company.iban,
-        },
-        client: {
-            name: full.client.name,
-            representativeName: full.client.representativeName,
-            email: full.client.email,
-            vatNumber: full.client.vatNumber,
-            addressLine1: full.client.addressLine1,
-            addressLine2: full.client.addressLine2,
-            city: full.client.city,
-            region: full.client.region,
-            postalCode: full.client.postalCode,
-            country: full.client.country,
-        },
+        company: resolveCompany(full),
+        client: resolveClient(full),
     });
 
     const key = buildInvoicePdfKey({ userId, invoiceId });
@@ -326,6 +360,8 @@ export async function createInvoiceRecord(input: InvoiceInput) {
             status: input.status,
             notes: input.notes ?? "",
             items: input.items as any,
+            companySnapshot: JSON.stringify(companySnapshotOf(company)),
+            clientSnapshot: JSON.stringify(clientSnapshotOf(client)),
             ...totals,
         },
     });
@@ -369,6 +405,10 @@ export async function updateInvoiceRecord(id: string, input: InvoiceInput) {
             status: input.status,
             notes: input.notes ?? "",
             items: input.items as any,
+            // Details stay as issued unless the invoice is moved to another
+            // company / client.
+            ...(existing.companyId === company.id && existing.companySnapshot ? {} : { companySnapshot: JSON.stringify(companySnapshotOf(company)) }),
+            ...(existing.clientId === client.id && existing.clientSnapshot ? {} : { clientSnapshot: JSON.stringify(clientSnapshotOf(client)) }),
             ...totals,
         },
     });
@@ -402,7 +442,10 @@ export async function getInvoicePdfUrl(id: string): Promise<string | null> {
     const userId = await requireUserId();
     const invoice = await db.invoice.findUnique({ where: { id } });
     if (!invoice || invoice.userId !== userId || !invoice.pdfKey) return null;
-    return getSignedInvoicePdfUrl(invoice.pdfKey);
+    // e.g. "MAC-0006-12.12.2026.pdf" — invoice number + issue date (dd.mm.yyyy).
+    const safeNumber = invoice.invoiceNumber.replace(/[^A-Za-z0-9._-]+/g, "-");
+    const [y, m, d] = invoice.issueDate.toISOString().slice(0, 10).split("-");
+    return getSignedInvoicePdfUrl(invoice.pdfKey, 600, `${safeNumber}-${d}.${m}.${y}.pdf`);
 }
 
 export interface IncomeByTaxYearRow {

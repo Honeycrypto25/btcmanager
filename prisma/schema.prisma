@@ -1715,6 +1715,14 @@ model Invoice {
   // see src/lib/r2/invoices.ts and /invoicing/[id]/pdf.
   pdfKey String @default("")
 
+  // Issuer / recipient details exactly as they were when the invoice was
+  // issued (JSON text). Later edits to a company or client must not change
+  // invoices that already exist. Null on invoices that predate this: they
+  // are filled in from the live record just before it is first edited, and
+  // read through the live record until then.
+  companySnapshot String?
+  clientSnapshot  String?
+
   createdAt DateTime @default(now())
 
   @@unique([userId, invoiceNumber])

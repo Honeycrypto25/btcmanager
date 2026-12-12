@@ -33,9 +33,20 @@ export async function uploadInvoicePdfObject(key: string, body: Uint8Array): Pro
 }
 
 /** Short-lived (default 10 min) signed GET URL — never a public R2 URL. */
-export async function getSignedInvoicePdfUrl(key: string, expiresInSeconds: number = 600): Promise<string> {
+export async function getSignedInvoicePdfUrl(key: string, expiresInSeconds: number = 600, downloadName?: string): Promise<string> {
     const client = getR2Client();
-    const command = new GetObjectCommand({ Bucket: getR2BucketName(), Key: key });
+    // With a name, the response forces a download under that file name (the
+    // stored object key is just the invoice id, which isn't a useful name).
+    const command = new GetObjectCommand({
+        Bucket: getR2BucketName(),
+        Key: key,
+        ...(downloadName
+            ? {
+                  ResponseContentDisposition: `attachment; filename="${downloadName}"; filename*=UTF-8''${encodeURIComponent(downloadName)}`,
+                  ResponseContentType: "application/pdf",
+              }
+            : {}),
+    });
     return getSignedUrl(client, command, { expiresIn: expiresInSeconds });
 }
 

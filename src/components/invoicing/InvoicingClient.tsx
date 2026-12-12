@@ -15,6 +15,7 @@ import {
 } from "@/app/actions/invoices";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { getUkTaxYear } from "@/lib/tax/uk-tax-year";
+import { resolveCompany, resolveClient } from "@/lib/invoices/snapshot";
 
 type CustomerRegion = "uk" | "international";
 type VatTreatment = "standard_uk" | "not_vat_registered" | "zero_export" | "outside_scope";
@@ -235,8 +236,8 @@ export function InvoicingClient({
                                     ? {
                                           ...r,
                                           ...form,
-                                          companyName: updated.company.name,
-                                          clientName: updated.client.name,
+                                          companyName: resolveCompany(updated).name,
+                                          clientName: resolveClient(updated).name,
                                           subtotal: Number(updated.subtotal),
                                           vatRate: Number(updated.vatRate),
                                           vatAmount: Number(updated.vatAmount),
@@ -255,9 +256,9 @@ export function InvoicingClient({
                                 id: created.id,
                                 invoiceNumber: created.invoiceNumber,
                                 companyId: created.companyId,
-                                companyName: created.company.name,
+                                companyName: resolveCompany(created).name,
                                 clientId: created.clientId,
-                                clientName: created.client.name,
+                                clientName: resolveClient(created).name,
                                 issueDate: created.issueDate.toISOString().slice(0, 10),
                                 dueDate: created.dueDate.toISOString().slice(0, 10),
                                 currency: created.currency,
@@ -535,7 +536,7 @@ export function InvoicingClient({
                         {viewingInvoice.hasPdf ? (
                             <Button variant="secondary" onClick={() => download(viewingInvoice.id)} disabled={downloadingId === viewingInvoice.id}>
                                 <Download className="w-4 h-4 mr-2" />
-                                {downloadingId === viewingInvoice.id ? "Se deschide..." : "Deschide PDF"}
+                                {downloadingId === viewingInvoice.id ? "Se descarcă..." : "Descarcă PDF"}
                             </Button>
                         ) : (
                             <p className="text-xs text-faint italic self-center">PDF-ul nu a fost încă generat pentru această factură — editeaz-o și salveaz-o o dată ca să se genereze.</p>
