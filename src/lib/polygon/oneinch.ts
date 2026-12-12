@@ -28,18 +28,70 @@ function apiKey(): string {
     return key;
 }
 
+// 1inch's free tier allows about one request per second. Going over it returns a
+// plain-text body ("The limit of requests per second has been exceeded"), not
+// JSON, so each read waits for its turn and is retried a few times on a limit hit.
+const RETRY_WAITS_MS = [1200, 2500, 5000];
+const MIN_GAP_MS = 1100;
+let lastCallAt = 0;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const isRateLimit = (status: number, text: string) => status === 429 || /limit|too many requests/i.test(text);
+
+async function waitForTurn(): Promise<void> {
+    const wait = lastCallAt + MIN_GAP_MS - Date.now();
+    lastCallAt = Math.max(Date.now(), lastCallAt + MIN_GAP_MS);
+    if (wait > 0) await sleep(wait);
+}
+
+/** The SDK's own (orderbook) reads get the same spacing and retry; writes are never retried. */
+type HttpConnector = Parameters<typeof countingOneInchConnector>[0];
+
+function pacedConnector(inner: HttpConnector): HttpConnector {
+    return {
+        get: async (url, headers) => {
+            for (let attempt = 0; ; attempt++) {
+                await waitForTurn();
+                try {
+                    return await inner.get(url, headers);
+                } catch (err) {
+                    if (attempt >= RETRY_WAITS_MS.length || !/\b429\b|limit|too many requests|not valid JSON/i.test(String(err))) throw err;
+                    await sleep(RETRY_WAITS_MS[attempt]);
+                }
+            }
+        },
+        post: async (url, data, headers) => {
+            await waitForTurn();
+            return inner.post(url, data, headers);
+        },
+    };
+}
+
 function sdk(): Sdk {
-    return new Sdk({ authKey: apiKey(), networkId: POLYGON_CHAIN_ID, httpConnector: countingOneInchConnector(new FetchProviderConnector()) });
+    return new Sdk({ authKey: apiKey(), networkId: POLYGON_CHAIN_ID, httpConnector: countingOneInchConnector(pacedConnector(new FetchProviderConnector())) });
 }
 
 async function oneinchFetch<T>(url: string): Promise<T> {
-    const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey()}`, Accept: "application/json" } });
-    await trackApiCall("1inch", oneInchBucket(url), res.status);
-    const body = await res.json();
-    if (!res.ok) {
-        throw new Error(`1inch API error (${res.status}) on ${url}: ${JSON.stringify(body)}`);
+    for (let attempt = 0; ; attempt++) {
+        await waitForTurn();
+        const res = await fetch(url, { headers: { Authorization: `Bearer ${apiKey()}`, Accept: "application/json" } });
+        await trackApiCall("1inch", oneInchBucket(url), res.status);
+        const text = await res.text();
+        if (isRateLimit(res.status, text) && attempt < RETRY_WAITS_MS.length) {
+            await sleep(RETRY_WAITS_MS[attempt]);
+            continue;
+        }
+        let body: unknown;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            throw new Error(`1inch API error (${res.status}) on ${url}: ${text.slice(0, 200)}`);
+        }
+        if (!res.ok) {
+            throw new Error(`1inch API error (${res.status}) on ${url}: ${JSON.stringify(body)}`);
+        }
+        return body as T;
     }
-    return body as T;
 }
 
 /**

@@ -27,7 +27,7 @@ ResponsiveContainer,
 } from "recharts";
 import { BarGrad, ChartGradients, cg, LABEL_STYLE } from "@/components/ui/chart-gradients";
 import { format } from "date-fns";
-import { ArrowLeft, TrendingUp, PiggyBank, RefreshCcw, ListChecks, History, Filter, Copy, Check, RefreshCw } from "lucide-react";
+import { ArrowLeft, TrendingUp, PiggyBank, RefreshCcw, ListChecks, History, Filter, Copy, Check, RefreshCw, Clock, CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
 import { checkAllPolygonOrdersNow, buyBackPolygonLotNowAction } from "@/app/actions/polygon";
 import { useIsAdmin } from "@/hooks/useIsAdmin";
 import { Card, Button, cn } from "@/components/ui/core";
@@ -136,12 +136,12 @@ const STATUS_LABELS: Record<LotDTO["status"], string> = {
     FAILED: "Eșuat",
 };
 
-const STATUS_COLORS: Record<LotDTO["status"], string> = {
-    PENDING_BUYBACK_ORDER: "text-orange-400 border-orange-500/20 bg-orange-500/5",
-    OPEN: "text-primary border-primary/20 bg-primary/5",
-    FILLED: "text-accent border-accent/20 bg-accent/5",
-    CANCELLED: "text-faint border-border",
-    FAILED: "text-red-300 border-red-400/20 bg-red-500/5",
+const STATUS_META: Record<LotDTO["status"], { icon: React.ElementType; className: string }> = {
+    PENDING_BUYBACK_ORDER: { icon: Clock, className: "text-amber-300 bg-amber-500/10 border-amber-400/30" },
+    OPEN: { icon: Clock, className: "text-primary bg-primary/10 border-primary/30" },
+    FILLED: { icon: CheckCircle2, className: "text-emerald-300 bg-emerald-500/10 border-emerald-400/30" },
+    CANCELLED: { icon: XCircle, className: "text-muted bg-white/[0.04] border-white/10" },
+    FAILED: { icon: AlertTriangle, className: "text-red-300 bg-red-500/10 border-red-400/30" },
 };
 
 const STATUS_FILTER_OPTIONS: { value: LotDTO["status"]; label: string }[] = [
@@ -940,8 +940,11 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                 </Card>
             )}
 
-            <Card className="p-6 space-y-4">
-                <h3 className="text-sm font-medium text-foreground">Loturi (vânzare → răscumpărare) ({lots.length})</h3>
+            <Card className="overflow-x-auto">
+                <h2 className="mb-1 text-sm font-medium text-foreground">Loturi (vânzare → răscumpărare) ({lots.length})</h2>
+                <p className="mb-4 text-xs text-faint">
+                    Fiecare rând e un ciclu: vânzarea tokenului și, alături, statusul ordinului de răscumpărare.
+                </p>
                 <LotsTable single={tokenSettings.length <= 1} lots={lots} symbolBySettingsId={symbolBySettingsId} priceBySettingsId={priceBySettingsId} isAdmin={isAdmin} />
             </Card>
 
@@ -1042,27 +1045,26 @@ function LotsTable({ single, lots: tableLots, symbolBySettingsId, priceBySetting
                 />
             </div>
             {lots.length === 0 && <p className="text-sm text-muted py-4">Niciun lot cu statusul selectat.</p>}
-            <div className="overflow-x-auto -mx-6">
-                <table className="w-full text-sm min-w-[1800px]">
+            <table className="w-full min-w-[1800px] text-left text-sm">
                     <thead>
-                        <tr className="text-left text-xs text-faint uppercase border-b border-border">
-                            {!single && <SortTh className="px-6 py-2 font-medium" label="Token" k="token" sort={sort} onSort={onSort} />}
-                            <SortTh className={cn("py-2 font-medium", single ? "px-6" : "px-3")} label="Status" k="status" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Vândut" k="sold" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Preț vânzare" k="sellPrice" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Încasat" k="received" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Profit realizat" k="profit" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Preț țintă răscump." k="target" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Preț curent" k="current" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium" label="%" k="pct" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Răscumpărat" k="rebought" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Data" k="date" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Ordin plasat" k="placed" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Executat" k="executed" sort={sort} onSort={onSort} />
-                            <SortTh className="px-3 py-2 font-medium whitespace-nowrap" label="Zile" k="days" sort={sort} onSort={onSort} />
-                            <th className="px-3 py-2 font-medium whitespace-nowrap">Vânzare</th>
-                            <th className="px-3 py-2 font-medium">Ordin 1inch</th>
-                            {isAdmin && <th className="px-3 py-2 font-medium">Acțiune</th>}
+                        <tr className="text-xs uppercase tracking-wider text-faint">
+                            {!single && <SortTh className="pb-2 pr-4" label="Token" k="token" sort={sort} onSort={onSort} />}
+                            <SortTh className="pb-2 pr-4" label="Status" k="status" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Vândut" k="sold" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Preț vânzare" k="sellPrice" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Încasat" k="received" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Profit realizat" k="profit" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Preț țintă răscump." k="target" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Preț curent" k="current" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4" label="%" k="pct" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Răscumpărat" k="rebought" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Data" k="date" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Ordin plasat" k="placed" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Executat" k="executed" sort={sort} onSort={onSort} />
+                            <SortTh className="pb-2 pr-4 whitespace-nowrap" label="Zile" k="days" sort={sort} onSort={onSort} />
+                            <th className="pb-2 pr-4 whitespace-nowrap">Vânzare</th>
+                            <th className="pb-2 pr-4">Ordin 1inch</th>
+                            {isAdmin && <th className="pb-2">Acțiune</th>}
                         </tr>
                     </thead>
                     <tbody>
@@ -1081,50 +1083,56 @@ function LotsTable({ single, lots: tableLots, symbolBySettingsId, priceBySetting
                             // progress toward buying the token back cheaper.
                             const pctIsGood = pctChange !== null && pctChange <= 0;
                             return (
-                            <tr key={lot.id} className="border-b border-border/50 last:border-0 align-top">
+                            <tr key={lot.id} className="border-t border-white/[0.06] align-top">
                                 {!single && (
-                                    <td className="px-6 py-2.5 whitespace-nowrap text-foreground font-medium">
+                                    <td className="py-2 pr-4 whitespace-nowrap text-foreground font-medium">
                                         {symbolBySettingsId.get(lot.settingsId) ?? "?"}
                                     </td>
                                 )}
-                                <td className={cn("py-2.5 whitespace-nowrap", single ? "px-6" : "px-3")}>
-                                    <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full border", STATUS_COLORS[lot.status])}>
-                                        {STATUS_LABELS[lot.status]}
-                                    </span>
+                                <td className="py-2 pr-4 whitespace-nowrap">
+                                    {(() => {
+                                        const meta = STATUS_META[lot.status];
+                                        const Icon = meta.icon;
+                                        return (
+                                            <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs", meta.className)}>
+                                                <Icon className="h-3 w-3" /> {STATUS_LABELS[lot.status]}
+                                            </span>
+                                        );
+                                    })()}
                                 </td>
-                                <td className="px-3 py-2.5 whitespace-nowrap font-num text-muted">{fmtToken(Number(lot.tokenSold))}</td>
-                                <td className="px-3 py-2.5 whitespace-nowrap font-num text-muted">{fmtUsd(Number(lot.sellPriceUsd))}</td>
-                                <td className="px-3 py-2.5 whitespace-nowrap font-num text-foreground">{fmtUsd(Number(lot.usdcReceived))}</td>
-                                <td className="px-3 py-2.5 whitespace-nowrap font-num text-accent">{fmtUsd(Number(lot.usdcProfit))}</td>
-                                <td className="px-3 py-2.5 whitespace-nowrap font-num text-muted">
+                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtToken(Number(lot.tokenSold))}</td>
+                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtUsd(Number(lot.sellPriceUsd))}</td>
+                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtUsd(Number(lot.usdcReceived))}</td>
+                                <td className="py-2 pr-4 whitespace-nowrap text-emerald-300">{fmtUsd(Number(lot.usdcProfit))}</td>
+                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">
                                     {lot.targetPriceUsd ? fmtUsd(Number(lot.targetPriceUsd)) : "—"}
                                 </td>
-                                <td className="px-3 py-2.5 whitespace-nowrap font-num text-muted">
+                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">
                                     {currentPriceUsd !== null ? fmtUsd(currentPriceUsd) : "—"}
                                 </td>
-                                <td className={cn("px-3 py-2.5 whitespace-nowrap font-num font-medium", pctChange === null ? "text-faint" : pctIsGood ? "text-emerald-300" : "text-red-300")}>
+                                <td className={cn("py-2 pr-4 whitespace-nowrap font-medium", pctChange === null ? "text-faint" : pctIsGood ? "text-emerald-300" : "text-red-300")}>
                                     {pctChange === null ? "—" : `${pctChange >= 0 ? "+" : ""}${pctChange.toFixed(2)}%`}
                                 </td>
-                                <td className="px-3 py-2.5 whitespace-nowrap font-num text-muted">
+                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">
                                     {lot.tokenReacquired ? fmtToken(Number(lot.tokenReacquired)) : "—"}
                                 </td>
-                                <td className="px-3 py-2.5 whitespace-nowrap text-xs text-faint">
-                                    {new Date(lot.soldAt).toLocaleDateString("ro-RO")}
+                                <td className="py-2 pr-4 whitespace-nowrap text-muted">
+                                    {format(new Date(lot.soldAt), "d MMM, HH:mm")}
                                 </td>
                                 {(() => {
                                     const t = lotTiming(lot.buybackOrderCreatedAt, lot.status === "FILLED" ? lot.filledAt : null);
                                     return (
                                         <>
-                                            <td className="px-3 py-2.5 whitespace-nowrap text-xs text-faint">{fmtLotDate(t.placed)}</td>
-                                            <td className="px-3 py-2.5 whitespace-nowrap text-xs text-faint">{fmtLotDate(t.executed)}</td>
-                                            <td className="px-3 py-2.5 whitespace-nowrap font-num text-foreground">{fmtLotDays(t.days)}</td>
+                                            <td className="py-2 pr-4 whitespace-nowrap text-muted">{fmtLotDate(t.placed)}</td>
+                                            <td className="py-2 pr-4 whitespace-nowrap text-muted">{fmtLotDate(t.executed)}</td>
+                                            <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtLotDays(t.days)}</td>
                                         </>
                                     );
                                 })()}
-                                <td className="px-3 py-2.5 whitespace-nowrap text-xs text-faint">
+                                <td className="py-2 pr-4 whitespace-nowrap text-faint">
                                     {lot.sellTxHash ? <PolygonscanLink hash={lot.sellTxHash} /> : "—"}
                                 </td>
-                                <td className="px-3 py-2.5 text-xs text-faint">
+                                <td className="py-2 pr-4 text-faint">
                                     {lot.oneInchOrderHash ? (
                                         <button
                                             type="button"
@@ -1144,7 +1152,7 @@ function LotsTable({ single, lots: tableLots, symbolBySettingsId, priceBySetting
                                     )}
                                 </td>
                                 {isAdmin && (
-                                    <td className="px-3 py-2.5 text-xs">
+                                    <td className="py-2 text-xs">
                                         {isOpen ? (
                                             <>
                                                 <Button variant="outline" size="sm" onClick={() => handleBuyNow(lot)} disabled={busyLotId !== null}>
@@ -1165,8 +1173,7 @@ function LotsTable({ single, lots: tableLots, symbolBySettingsId, priceBySetting
                             );
                         })}
                     </tbody>
-                </table>
-            </div>
+            </table>
             <Pager page={Math.min(page, totalPages)} setPage={setPage} totalItems={sorted.length} pageStart={pageStart} />
         </>
     );
