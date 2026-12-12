@@ -37,12 +37,29 @@ async function fetchWithRateLimitRetry(url: string, init: RequestInit): Promise<
 }
 
 async function jupiterFetch<T>(url: string, init?: RequestInit): Promise<T> {
-    const res = await fetchWithRateLimitRetry(url, { ...init, headers: { ...jupiterHeaders(), ...(init?.headers || {}) } });
-    const body = await res.json();
-    if (!res.ok) {
-        throw new Error(`Jupiter API error (${res.status}) on ${url}: ${JSON.stringify(body)}`);
+    // Read-only calls are retried on a gateway hiccup (5xx, or a plain-text body such as "upstream request timeout"
+    // instead of JSON). Writes (POST/PATCH) never are: repeating one could place or execute an order twice.
+    const readOnly = !init?.method || init.method.toUpperCase() === "GET";
+    for (let attempt = 0; ; attempt++) {
+        const res = await fetchWithRateLimitRetry(url, { ...init, headers: { ...jupiterHeaders(), ...(init?.headers || {}) } });
+        const text = await res.text();
+        let body: unknown = text;
+        let isJson = true;
+        try {
+            body = JSON.parse(text);
+        } catch {
+            isJson = false;
+        }
+        if ((res.status >= 500 || !isJson) && readOnly && attempt < 2) {
+            await sleep(1500 * (attempt + 1));
+            continue;
+        }
+        if (!isJson) throw new Error(`Jupiter API error (${res.status}) on ${url}: ${text.slice(0, 200)}`);
+        if (!res.ok) {
+            throw new Error(`Jupiter API error (${res.status}) on ${url}: ${JSON.stringify(body)}`);
+        }
+        return body as T;
     }
-    return body as T;
 }
 
 // --- Swap API (used for the daily buy) ---

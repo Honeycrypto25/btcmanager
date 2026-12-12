@@ -89,7 +89,8 @@ async function callApp(env, params) {
     json = JSON.parse(text);
   } catch {}
   if (json && 'nearestLimit' in json) state = { nearest: json.nearestLimit, at: Date.now() };
-  if (json?.results?.some((r) => r.filled > 0 || r.deposit !== null)) state.at = 0;
+  // Something filled/deposited, or the sync reported an error: look again in 10 minutes (not on the next run).
+  if (json?.results?.some((r) => r.filled > 0 || r.deposit !== null)) state.at = Date.now() - HOUR + 10 * 60_000;
   return { line: res.status + ' ' + text.slice(0, 200) };
 }
 
@@ -125,6 +126,8 @@ async function run(env, when) {
   try {
     if (Date.now() - state.at >= HOUR) {
       const r = await callApp(env, '');
+      // The call failed (HTTP error): retry in 5 minutes instead of on every run.
+      if (Date.now() - state.at >= HOUR) state.at = Date.now() - HOUR + 5 * 60_000;
       await saveState(env, before);
       return 'base: ' + r.line;
     }
@@ -140,6 +143,10 @@ async function run(env, when) {
     return out;
   } catch (err) {
     console.error('ladder trigger failed:', String(err));
+    if (Date.now() - state.at >= HOUR) {
+      state.at = Date.now() - HOUR + 5 * 60_000;
+      await saveState(env, before);
+    }
     return 'error: ' + String(err);
   }
 }
