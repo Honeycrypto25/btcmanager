@@ -365,14 +365,14 @@ function renderRank(){
   if(!all.length){box.innerHTML='<div class="pbest none">The server ranking fills in as the hourly Solana cron runs: the first checks appear within an hour of this deploy, and a pool is ranked after 2 successful checks. An admin can run the first batch now with “Run server test now”.</div>';return}
   const ranked=all.filter(p=>p.rank).sort((a,b)=>a.rank-b.rank),best=ranked[0],mine=minePools();
   const reg=SPM.region?(REGIONS[SPM.region]||SPM.region):'the Vercel server';
-  const meta=`<div class="rk-meta">Server ranking, last 30 days · measured from <b>${esc(reg)}</b> by TCP connect to each pool’s stratum port, once an hour · last check ${esc(ago(SPM.lastAt))} · ${ranked.length} of ${all.length} pools ranked. Latency from your own network can differ from the server’s.</div>`;
+  const meta=`<div class="rk-meta">Server ranking, last 30 days · measured from <b>${esc(reg)}</b> as the round trip of a real stratum request (connect, mining.subscribe and the pool’s reply), once an hour · last check ${esc(ago(SPM.lastAt))} · ${ranked.length} of ${all.length} pools ranked. Latency from your own network can differ from the server’s.</div>`;
   let mp='';
   if(list.length&&best){
     mp='<div class="rk-h">Your miners</div><div class="mypools">'+list.map(e=>{
       const P=POOLS[e.pool];if(!P)return '';const sp=SP[P.label+':3333'];
       let v='<em class="tr fl">Not enough data yet</em>',main='<span class="rb r0">–</span>',line='No checks yet for this server.';
       if(sp&&sp.rank){
-        const d=sp.med-best.med,ok=sp.rank<=3||d<=Math.max(10,best.med*.25);
+        const d=sp.med-best.med,ok=sp.rank<=3||d<=Math.max(30,best.med*.5);
         main=RB(sp.rank);line=`#${sp.rank} of ${ranked.length} · median ${Math.round(sp.med)} ms`+(sp.rank>1?` · ${Math.round(d)} ms slower than #1`:' · the fastest');
         v=ok?'<em class="tr up">Good choice</em>':`<em class="tr warn">Could be faster: ${esc(best.host)} is ${Math.round(d)} ms quicker</em>`;
       }else if(sp){line=`${sp.ok} of ${sp.n} checks answered, not ranked yet`}

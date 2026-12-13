@@ -1994,13 +1994,15 @@ model MiningPoint {
   @@index([userId, key, t])
 }
 
-/// One TCP-connect latency check of a solo-mining pool's stratum port, taken by the hourly Solana cron (server side).
+/// One latency check of a solo-mining pool's stratum port, taken by the hourly Solana cron (server side).
 model MiningPoolPing {
   id   String   @id @default(cuid())
   host String
   port Int
   t    DateTime @default(now())
-  ms   Int? // connect time in ms; null = no answer
+  ms   Int? // round-trip time in ms; null = no answer
+  /// "stratum" = time from sending mining.subscribe to the pool's reply; "tcp" = the first version (connect time only), no longer used
+  via  String   @default("tcp")
 
   @@index([t])
   @@index([host, port, t])

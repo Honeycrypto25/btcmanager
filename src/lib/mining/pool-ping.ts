@@ -27,13 +27,18 @@ export const PING_POOLS: { host: string; port: number }[] = [
 
 const KEEP_DAYS = 40;
 const MIN_GAP_MS = 50 * 60 * 1000; // one batch per hour, however many triggers call the cron
-const TIMEOUT_MS = 2500;
+const TIMEOUT_MS = 3000;
 
-/** TCP handshake time to host:port in ms (DNS lookup excluded), or null when nothing answers in time. */
-function tcpConnectMs(host: string, port: number): Promise<number | null> {
+/**
+ * Round trip of a real stratum request: connect, send mining.subscribe, wait for the reply (ms), or null when the pool
+ * does not answer in time. A bare TCP connect would be misleading: pools behind an edge proxy accept the connection at
+ * once, wherever the real server is, while the reply has to come from the pool itself.
+ */
+function stratumRoundTripMs(host: string, port: number): Promise<number | null> {
     return new Promise((resolve) => {
-        let t1 = performance.now();
         let done = false;
+        let sent = 0;
+        let buf = "";
         const sock = net.connect({ host, port });
         const finish = (v: number | null) => {
             if (done) return;
@@ -41,21 +46,26 @@ function tcpConnectMs(host: string, port: number): Promise<number | null> {
             sock.destroy();
             resolve(v);
         };
-        sock.once("lookup", () => {
-            t1 = performance.now();
+        sock.once("connect", () => {
+            sent = performance.now();
+            sock.write('{"id":1,"method":"mining.subscribe","params":["evama-latency/1.0"]}\n');
         });
-        sock.once("connect", () => finish(Math.max(1, Math.round(performance.now() - t1))));
+        sock.on("data", (d) => {
+            buf += d.toString("utf8");
+            if (/"id"\s*:\s*1\b/.test(buf) && sent) finish(Math.max(1, Math.round(performance.now() - sent)));
+            else if (buf.length > 20000) finish(null);
+        });
         sock.once("error", () => finish(null));
         sock.setTimeout(TIMEOUT_MS, () => finish(null));
     });
 }
 
-/** Up to 3 connects (stops after 2 failures); the median of the successful ones, or null. */
+/** Up to 3 round trips (stops after 2 failures); the median of the successful ones, or null. */
 async function pingOne(host: string, port: number): Promise<number | null> {
     const ok: number[] = [];
     let fails = 0;
     for (let i = 0; i < 3 && fails < 2; i++) {
-        const ms = await tcpConnectMs(host, port);
+        const ms = await stratumRoundTripMs(host, port);
         if (ms === null) fails++;
         else ok.push(ms);
     }
@@ -71,12 +81,13 @@ async function pingOne(host: string, port: number): Promise<number | null> {
  */
 export async function recordPoolPings(opts: { force?: boolean } = {}): Promise<{ skipped: boolean; pools: number; ok: number }> {
     if (!opts.force) {
-        const last = await db.miningPoolPing.findFirst({ orderBy: { t: "desc" }, select: { t: true } });
+        const last = await db.miningPoolPing.findFirst({ where: { via: "stratum" }, orderBy: { t: "desc" }, select: { t: true } });
         if (last && Date.now() - last.t.getTime() < MIN_GAP_MS) return { skipped: true, pools: 0, ok: 0 };
     }
     const t = new Date();
     const res = await Promise.all(PING_POOLS.map(async (p) => ({ ...p, ms: await pingOne(p.host, p.port) })));
-    await db.miningPoolPing.createMany({ data: res.map((r) => ({ host: r.host, port: r.port, t, ms: r.ms })) });
-    await db.miningPoolPing.deleteMany({ where: { t: { lt: new Date(Date.now() - KEEP_DAYS * 86400000) } } });
+    await db.miningPoolPing.createMany({ data: res.map((r) => ({ host: r.host, port: r.port, t, ms: r.ms, via: "stratum" })) });
+    // The first version measured only the TCP connect, which proxied pools answer at once; those rows would skew the ranking.
+    await db.miningPoolPing.deleteMany({ where: { OR: [{ t: { lt: new Date(Date.now() - KEEP_DAYS * 86400000) } }, { via: "tcp" }] } });
     return { skipped: false, pools: res.length, ok: res.filter((r) => r.ms !== null).length };
 }

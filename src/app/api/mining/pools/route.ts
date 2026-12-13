@@ -20,8 +20,8 @@ async function currentUser(): Promise<SessionUser | null> {
 }
 
 /**
- * GET: latency of every pool over the last 30 days (TCP connect to the stratum port, measured hourly by the Solana
- * cron), ranked by median. { pools: [{ host, port, n, ok, med, avg, best, med7, medPrev, last, lastAt, rank, daily }], lastAt, region }
+ * GET: latency of every pool over the last 30 days (stratum round trip: mining.subscribe and its reply, measured hourly by
+ * the Solana cron), ranked by median. { pools: [{ host, port, n, ok, med, avg, best, med7, medPrev, last, lastAt, rank, daily }], lastAt, region }
  */
 export async function GET() {
     const user = await currentUser();
@@ -39,17 +39,18 @@ export async function GET() {
                percentile_cont(0.5) WITHIN GROUP (ORDER BY "ms") FILTER (WHERE "t" < ${recent}) AS "medPrev",
                max("t") AS "lastAt"
         FROM "MiningPoolPing"
-        WHERE "t" >= ${since}
+        WHERE "t" >= ${since} AND "via" = 'stratum'
         GROUP BY "host", "port"`;
     const daily = await db.$queryRaw<{ host: string; port: number; d: Date; med: number }[]>`
         SELECT "host", "port", date_trunc('day', "t") AS d, percentile_cont(0.5) WITHIN GROUP (ORDER BY "ms") AS med
         FROM "MiningPoolPing"
-        WHERE "t" >= ${since} AND "ms" IS NOT NULL
+        WHERE "t" >= ${since} AND "via" = 'stratum' AND "ms" IS NOT NULL
         GROUP BY "host", "port", d
         ORDER BY d ASC`;
     const last = await db.$queryRaw<{ host: string; port: number; t: Date; ms: number | null }[]>`
         SELECT DISTINCT ON ("host", "port") "host", "port", "t", "ms"
         FROM "MiningPoolPing"
+        WHERE "via" = 'stratum'
         ORDER BY "host", "port", "t" DESC`;
 
     const dayMap = new Map<string, [number, number][]>();
