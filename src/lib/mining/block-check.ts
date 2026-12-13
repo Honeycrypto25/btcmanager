@@ -72,20 +72,25 @@ const fmtDiff = (d: number) => {
     return d.toFixed(d < 10 ? 2 : 1) + u[i];
 };
 
-async function sendBlockEmail(b: { id: string; userId: string; address: string; txid: string; height: number | null; rewardSats: number | null; blockTime: Date | null }): Promise<boolean> {
-    if (process.env.MINING_BLOCK_EMAIL === "0") return true; // off: count it as handled so it is not retried
+async function sendBlockEmail(b: { id: string; userId: string; address: string; txid: string; height: number | null; rewardSats: number | null; blockTime: Date | null }, test = false): Promise<boolean> {
+    if (!test && process.env.MINING_BLOCK_EMAIL === "0") return true; // off: count it as handled so it is not retried
     const apiKey = process.env.RESEND_API_KEY;
     const to = process.env.REPORT_EMAIL_TO;
     if (!apiKey || !to) return false;
     const rows = await db.miningMiner.findMany({ where: { userId: b.userId, address: b.address }, orderBy: { sortOrder: "asc" } });
     const names = [...new Set(rows.map((r) => r.name.trim() || "Miner fără nume"))];
     const poolHost: Record<string, string> = { ck: "solo.ckpool.org", de: "desolo.ckpool.org", fr: "frsolo.ckpool.org", eu: "eusolo.ckpool.org", st: "stratum.ckpool.org", pp: "public-pool.io" };
-    const ws = (await workers(rows[0]?.pool ?? "ck", b.address)).sort((x, y) => y.best - x.best);
+    let ws: Awaited<ReturnType<typeof workers>> = [];
+    try {
+        ws = (await workers(rows[0]?.pool ?? "ck", b.address)).sort((x, y) => y.best - x.best);
+    } catch {
+        // the worker list is only a bonus in the email
+    }
     const when = b.blockTime ? b.blockTime.toLocaleString("ro-RO", { timeZone: "Europe/London", day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
     const reward = b.rewardSats !== null ? (b.rewardSats / 1e8).toFixed(4) + " BTC" : "–";
-    const subject = `🎉 Bloc găsit de ${names.join(" / ")}!`;
+    const subject = `${test ? "[TEST] " : ""}🎉 Bloc găsit de ${names.join(" / ")}!`;
     const html = `<div style="font-family:Helvetica,Arial,sans-serif;color:#111;max-width:560px">
-<h2 style="margin:0 0 12px">🎉 Ai găsit un bloc Bitcoin!</h2>
+${test ? `<p style="background:#fff3cd;border:1px solid #e0c36a;padding:8px 12px;border-radius:6px;margin:0 0 12px"><b>Email de test.</b> Nu s-a găsit niciun bloc; blocul, tranzacția și recompensa de mai jos sunt inventate, doar ca să vezi cum arată mesajul real.</p>` : ""}<h2 style="margin:0 0 12px">🎉 Ai găsit un bloc Bitcoin!</h2>
 <p><b>Miner:</b> ${names.map(esc).join(" / ")}${rows.length ? ` (${rows.map((r) => esc(poolHost[r.pool] ?? r.pool)).join(", ")})` : ""}</p>
 <p><b>Adresă:</b> <code>${esc(b.address)}</code></p>
 <p><b>Bloc:</b> #${b.height ?? "–"} · <b>Recompensă:</b> ${reward} · <b>Găsit la:</b> ${esc(when)} (ora Londrei)</p>
@@ -148,4 +153,16 @@ export async function checkBlocksFound(): Promise<{ checked: number; found: numb
         if (!ok) await db.miningBlockFound.update({ where: { id: b.id }, data: { emailed: false } });
     }
     return { checked, found };
+}
+
+/** Sends the block-found email with made-up block data, so the owner can see what the real one looks like. Nothing is stored. */
+export async function sendTestBlockEmail(userId: string): Promise<{ ok: boolean; reason?: string }> {
+    if (!process.env.RESEND_API_KEY || !process.env.REPORT_EMAIL_TO) return { ok: false, reason: "RESEND_API_KEY or REPORT_EMAIL_TO is not set" };
+    const miner = await db.miningMiner.findFirst({ where: { userId }, orderBy: { sortOrder: "asc" } });
+    if (!miner) return { ok: false, reason: "no miner added yet" };
+    const ok = await sendBlockEmail(
+        { id: "test", userId, address: miner.address, txid: "0".repeat(64), height: 900000, rewardSats: 312820000, blockTime: new Date() },
+        true,
+    );
+    return ok ? { ok: true } : { ok: false, reason: "Resend refused the email (see the Vercel logs)" };
 }

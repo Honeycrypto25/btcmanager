@@ -264,7 +264,7 @@ $('f').addEventListener('submit',ev=>{
 function pick(c){const k=c.dataset.k;sel=sel===k?null:k;render();if(sel)$('detail').scrollIntoView({behavior:'smooth',block:'nearest'})}
 $('g').addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.classList.contains('card')){ev.preventDefault();pick(ev.target)}});
 $('detail').addEventListener('click',ev=>{if(ev.target.id==='dx'){sel=null;render()}});
-$('g').addEventListener('click',ev=>{const rn=ev.target.closest('button.ren');if(rn){ev.stopPropagation();const e=list[+rn.dataset.i],n=prompt('Miner name',e.name||'');if(n!==null){e.name=n.trim();save();render()}return}const b=ev.target.closest('button.del');if(!b){if(ev.target.closest('a'))return;const c=ev.target.closest('.card');if(c)pick(c);return}ev.stopPropagation();const e=list[+b.dataset.i];delete hist[e.pool+':'+e.addr];list.splice(+b.dataset.i,1);save();saveH();render()});
+$('g').addEventListener('click',ev=>{const rn=ev.target.closest('button.ren');if(rn){ev.stopPropagation();const e=list[+rn.dataset.i],n=prompt('Miner name',e.name||'');if(n!==null){e.name=n.trim();save();render()}return}const b=ev.target.closest('button.del');if(!b){if(ev.target.closest('a'))return;const c=ev.target.closest('.card');if(c)pick(c);return}ev.stopPropagation();openDel(+b.dataset.i)});
 let flashT=null;
 function flash(t){const f=$('flash');f.textContent=t;clearTimeout(flashT);flashT=setTimeout(()=>{f.textContent=''},7000)}
 const addm=$('addm');
@@ -272,7 +272,13 @@ function openAdd(){$('msg').textContent='';addm.hidden=false;setTimeout(()=>$('a
 function closeAdd(){addm.hidden=true;$('add').focus()}
 $('add').addEventListener('click',openAdd);$('addx').addEventListener('click',closeAdd);
 addm.addEventListener('click',ev=>{if(ev.target===addm)closeAdd()});
-const escKey=ev=>{if(ev.key==='Escape'&&!addm.hidden)closeAdd()};
+const delm=$('delm');let delAt=-1,delFrom=null;
+function openDel(i){const e=list[i];if(!e)return;delAt=i;delFrom=e;$('deld').innerHTML='<b>'+esc(e.name||'This miner')+'</b> ('+esc(e.addr.slice(0,10))+'…'+esc(e.addr.slice(-6))+') will be removed from this page, together with its saved hashrate history. Your miner itself and the pool are not affected. You can add it again later, but the history will not come back.';delm.hidden=false;setTimeout(()=>$('delno').focus(),30)}
+function closeDel(){delm.hidden=true;delAt=-1;delFrom=null}
+$('delno').onclick=closeDel;
+delm.addEventListener('click',ev=>{if(ev.target===delm)closeDel()});
+$('delyes').onclick=()=>{const e=list[delAt];if(!e||e!==delFrom){closeDel();return}delete hist[e.pool+':'+e.addr];list.splice(delAt,1);closeDel();save();saveH();render()};
+const escKey=ev=>{if(ev.key!=='Escape')return;if(!delm.hidden)closeDel();else if(!addm.hidden)closeAdd()};
 root.ownerDocument.addEventListener('keydown',escKey);_offs.push(()=>root.ownerDocument.removeEventListener('keydown',escKey));
 mountRange($('rbar'),RS.tot,()=>{saveR();bigChart()});
 $('r').addEventListener('click',refresh);
