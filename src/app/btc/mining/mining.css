@@ -1,5 +1,5 @@
 /* Generated from Documents/mineri-solo.html -- scoped to .mining, themed with the site palette. */
-.mining{--card:var(--color-surface);--card2:var(--color-surface-strong);--ink:var(--foreground);--mut:var(--color-muted);--line:var(--color-border);--acc:#f7931a;--acc2:var(--color-primary);--onacc:#1a1200;--good:var(--color-accent);--bad:#e5605a;--grid:rgba(255,255,255,.07);--sh:none;--disp:inherit;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);font-size:15px;line-height:1.55}
+.mining{--bg:var(--background,#0a0a09);--card:var(--color-surface);--card2:var(--color-surface-strong);--ink:var(--foreground);--mut:var(--color-muted);--line:var(--color-border);--acc:#f7931a;--acc2:var(--color-primary);--onacc:#1a1200;--good:var(--color-accent);--bad:#e5605a;--grid:rgba(255,255,255,.07);--sh:none;--disp:inherit;--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--ink);font-size:15px;line-height:1.55}
 .mining *{box-sizing:border-box;min-width:0}
 .mining .mining-inner{display:flex;flex-direction:column;gap:20px}
 .mining header h1{font-family:var(--font-display,inherit)}
@@ -20,7 +20,7 @@
 .mining .chart-head small{color:var(--mut);font-family:var(--mono);font-size:12px}
 .mining #chart,.mining #dchart{position:relative}
 .mining #chart svg,.mining #dchart svg{width:100%;height:auto;display:block}
-.mining #tip,.mining #dtip{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font:12px var(--mono);padding:6px 9px;border-radius:8px;white-space:nowrap;display:none;transform:translate(-50%,-125%)}
+.mining .tip{position:absolute;z-index:2;pointer-events:none;background:var(--card2);color:var(--ink);border:1px solid var(--color-border-strong,var(--line));box-shadow:0 6px 18px rgba(0,0,0,.45);font:12px var(--mono);padding:6px 9px;border-radius:8px;white-space:nowrap;display:none;transform:translate(-50%,-125%)}
 .mining .ph{color:var(--mut);padding:26px 4px;font-size:14px}
 .mining form{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,1.5fr) minmax(0,1.5fr) auto;gap:12px}
 @media(max-width:820px){.mining form{grid-template-columns:minmax(0,1fr)}}
@@ -43,7 +43,9 @@
 .mining .top{display:flex;justify-content:space-between;gap:10px;align-items:start}
 .mining .name{font-weight:700;font-size:17px}
 .mining .addr{font-size:12px;color:var(--mut);overflow-wrap:anywhere;font-family:var(--mono)}
-.mining .pill{font-size:12px;font-weight:700;padding:4px 10px;border-radius:99px;white-space:nowrap;background:color-mix(in srgb,currentColor 14%,transparent)}
+.mining .pill{flex:none;display:inline-flex;align-items:center;justify-content:center;gap:6px;font-size:12px;font-weight:700;line-height:1;padding:7px 12px;border-radius:99px;white-space:nowrap;background:color-mix(in srgb,currentColor 14%,transparent)}
+.mining .pill::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:currentColor}
+.mining .pill.off::before{background:transparent;border:1.5px solid currentColor}
 .mining .on{color:var(--good)}.off{color:var(--bad)}.unk{color:var(--mut)}
 .mining .stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
 .mining .stats span{display:block;font-size:12px;color:var(--mut)}
@@ -104,7 +106,7 @@
 .mining #phist table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px;font-family:var(--mono)}
 .mining #phist td,.mining #phist th{text-align:left;padding:4px 8px;border-top:1px solid var(--line)}
 .mining #phist th{color:var(--mut);font-weight:600;font-family:var(--disp)}
-.mining #pgt{position:absolute;pointer-events:none;background:var(--ink);color:var(--bg);font:12px var(--mono);padding:6px 9px;border-radius:8px;white-space:nowrap;display:none;transform:translate(-50%,-125%)}
+.mining #pgt{position:absolute;z-index:2;pointer-events:none;background:var(--card2);color:var(--ink);border:1px solid var(--color-border-strong,var(--line));font:12px var(--mono);padding:6px 9px;border-radius:8px;white-space:nowrap;display:none;transform:translate(-50%,-125%)}
 .mining .ph-head{display:flex;justify-content:space-between;gap:14px;flex-wrap:wrap;align-items:end}
 .mining .loc{min-width:min(100%,220px)}
 .mining #plist{list-style:none;padding:0!important;margin:14px 0 0!important}
@@ -114,3 +116,66 @@
 .mining .pbtn button{min-height:34px;padding:4px 12px;font-size:13px}
 .mining .lat{font-family:var(--mono);font-size:12px;font-weight:700}
 @media(max-width:640px){.mining #plist li{grid-template-columns:auto minmax(0,1fr)}.mining .pbtn{grid-column:1/-1;justify-content:flex-start}}
+
+/* add-miner modal, period bar, section headings, trend chips */
+.mining .modal{position:fixed;inset:0;z-index:80;background:rgba(0,0,0,.62);display:flex;align-items:center;justify-content:center;padding:16px}
+.mining .modal[hidden]{display:none}
+.mining .modal-box{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:20px;width:min(100%,520px);max-height:calc(100vh - 32px);overflow:auto;box-shadow:0 24px 64px rgba(0,0,0,.55)}
+.mining .modal-box .dh{margin-bottom:12px}
+.mining .modal-box .dh h2{font-size:18px;color:var(--ink)}
+.mining .modal form{grid-template-columns:minmax(0,1fr)}
+.mining .modal .btn-row{justify-content:flex-end}
+.mining .flash{color:var(--acc2);margin:-6px 0 0;min-height:0}
+.mining .flash:empty{display:none}
+.mining .sec-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;margin-top:6px}
+.mining .sec-head h2{font-size:15px;color:var(--ink)}
+.mining .sec-head small{color:var(--mut);font-size:12px}
+.mining .rbar{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:0 0 12px}
+.mining .rbar .rng{margin:0}
+.mining .rbar .cust{display:inline-flex;flex-wrap:wrap;align-items:center;gap:10px}
+.mining .rbar .cust[hidden]{display:none}
+.mining .rbar .cust label{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px}
+.mining .rbar input[type=datetime-local]{width:auto;min-height:36px;padding:4px 10px;color-scheme:dark}
+.mining .trends{display:flex;flex-wrap:wrap;gap:6px}
+.mining .tile .trends{margin-top:10px}
+.mining .tr{flex:none;display:inline-flex;align-items:center;gap:5px;font:600 12px var(--mono);font-style:normal;line-height:1;padding:5px 9px;border-radius:99px;white-space:nowrap;background:color-mix(in srgb,currentColor 13%,transparent)}
+.mining .tr i{font-style:normal;font-weight:500;color:var(--mut)}
+.mining .tr.up{color:var(--good)}
+.mining .tr.dn{color:var(--bad)}
+.mining .tr.fl{color:var(--mut)}
+
+/* pool ranking: medal badges, podium, "your miners" cards */
+.mining .rb{display:inline-flex;align-items:center;justify-content:center;flex:none;width:30px;height:30px;border-radius:50%;font:800 14px var(--mono);line-height:1;background:var(--card2);color:var(--mut);border:1px solid var(--line)}
+.mining .rb.r1{background:linear-gradient(145deg,#ffe28a,#e8a920);color:#2a1d00;border:0;box-shadow:0 0 0 4px rgba(245,197,66,.2)}
+.mining .rb.r2{background:linear-gradient(145deg,#f0f3f7,#a9b1be);color:#1c2026;border:0;box-shadow:0 0 0 4px rgba(197,204,214,.16)}
+.mining .rb.r3{background:linear-gradient(145deg,#f3b887,#b9743b);color:#2a1503;border:0;box-shadow:0 0 0 4px rgba(216,149,90,.18)}
+.mining .rb.r4,.mining .rb.r5{background:color-mix(in srgb,var(--acc2) 14%,var(--card2));color:var(--ink);border:1px solid color-mix(in srgb,var(--acc2) 38%,var(--line))}
+.mining .rk-meta{font-size:13px;color:var(--mut);margin-top:14px}
+.mining .rk-meta b{color:var(--ink)}
+.mining .rk-h{font-size:12px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:18px 0 0}
+.mining .podium{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,178px),1fr));gap:12px;margin-top:10px}
+.mining .pc{display:flex;flex-direction:column;gap:7px;background:var(--card2);border:1px solid var(--line);border-radius:16px;padding:14px}
+.mining .pc.r1{border-color:color-mix(in srgb,#f5c542 55%,var(--line));background:linear-gradient(160deg,color-mix(in srgb,#f5c542 13%,var(--card2)),var(--card2) 72%)}
+.mining .pc.r2{border-color:color-mix(in srgb,#c5ccd6 42%,var(--line))}
+.mining .pc.r3{border-color:color-mix(in srgb,#d8955a 48%,var(--line))}
+.mining .pc.mine{box-shadow:0 0 0 1px var(--acc2)}
+.mining .pc-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mining .pc-tag{font-size:11px;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--mut)}
+.mining .pc-host{font:600 13px var(--mono);overflow-wrap:anywhere}
+.mining .pc-host small{color:var(--mut);font-weight:500}
+.mining .pc-ms{font:800 30px var(--mono);letter-spacing:-.03em;line-height:1.1}
+.mining .pc-ms small{font-size:13px;color:var(--mut);font-weight:600;letter-spacing:0}
+.mining .pc-sub{font-size:12px;color:var(--mut)}
+.mining .pc-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:auto}
+.mining .lsp{width:96px;height:26px;display:block;flex:none}
+.mining .minetag{display:inline-flex;align-items:center;font-size:11px;font-weight:700;line-height:1;padding:4px 8px;border-radius:99px;color:var(--acc2);background:color-mix(in srgb,var(--acc2) 14%,transparent);white-space:nowrap}
+.mining .mypools{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:10px;margin-top:10px}
+.mining .mp{display:flex;align-items:center;gap:12px;flex-wrap:wrap;background:var(--card2);border:1px solid var(--line);border-radius:14px;padding:12px 14px}
+.mining .mp .rb{width:34px;height:34px;font-size:15px}
+.mining .mp-b{display:flex;flex-direction:column;gap:2px;flex:1 1 150px}
+.mining .mp-b span{font:12px var(--mono);color:var(--mut);overflow-wrap:anywhere}
+.mining .mp-b small{font-size:12px;color:var(--mut)}
+.mining .tr.warn{color:var(--acc)}
+.mining .prow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:6px}
+.mining #plist .rb{width:28px;height:28px;font-size:13px}
+.mining #plist li .rank{width:auto;display:inline-flex}

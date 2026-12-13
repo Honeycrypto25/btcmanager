@@ -11,7 +11,7 @@ const POOLS={
 };
 const $=id=>root.querySelector('#'+id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let list=[],data={},hist={},netDiff=null,diffLive=false,sel=null,rng=0,found={};
+let list=[],data={},hist={},netDiff=null,diffLive=false,sel=null,found={};
 function load(){try{list=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){list=[]}list=list.filter(e=>e&&POOLS[e.pool]);try{hist=JSON.parse(localStorage.getItem(HK)||'{}')}catch(e){hist={}}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(list))}catch(e){}syncMiners()}
 function loadF(){try{found=JSON.parse(localStorage.getItem('mineri-solo-found-v1')||'{}')}catch(e){found={}}}
@@ -29,13 +29,16 @@ function checkFound(){
       try{if('Notification' in window&&Notification.permission==='granted')new Notification('Block found!',{body:(e.name||e.addr)+' hit a share above network difficulty.'})}catch(x){}
     }});
 }
+let srvBlocks=[],seenB={};
+try{seenB=JSON.parse(localStorage.getItem('mineri-solo-blocks-seen-v1')||'{}')}catch(e){}
+async function loadBlocks(){if(!API)return;try{const r=await fetch(API+'/blocks',{cache:'no-store'});if(!r.ok)return;srvBlocks=(await r.json()).blocks||[];foundBanner()}catch(e){}}
 function foundBanner(){
-  const b=$('found'),ks=Object.keys(found).filter(k=>!found[k].hidden&&list.some(e=>e.pool+':'+e.addr===k));
-  if(!ks.length){b.className='';b.innerHTML='';return}
+  const b=$('found'),ks=Object.keys(found).filter(k=>!found[k].hidden&&list.some(e=>e.pool+':'+e.addr===k)),sb=srvBlocks.filter(x=>!seenB[x.txid]);
+  if(!ks.length&&!sb.length){b.className='';b.innerHTML='';return}
   b.className='open';
-  b.innerHTML=ks.map(k=>{const e=list.find(x=>x.pool+':'+x.addr===k),f=found[k];return `<div>🎉 Block found! ${esc(e.name||e.addr)}<small>Best share ${esc(fmtDiff(f.share))} reached network difficulty ${esc(fmtDiff(f.diff))} (${esc(fmtTime(f.at))}). Check the payout on <a href="https://mempool.space/address/${esc(e.addr)}" target="_blank" rel="noopener">mempool.space</a>.</small></div>`}).join('')+'<button type="button" id="fx">Dismiss</button>';
+  b.innerHTML=sb.map(x=>`<div>🎉 Block found! ${esc(x.name||x.address)}<small>Block ${esc(x.height??'–')} · reward ${x.rewardSats!=null?esc((x.rewardSats/1e8).toFixed(4)):'–'} BTC${x.blockTime?' · '+esc(fmtTime(x.blockTime)):''}. <a href="https://mempool.space/tx/${esc(x.txid)}" target="_blank" rel="noopener">View the transaction</a>. The reward can be spent after 100 confirmations.</small></div>`).join('')+ks.map(k=>{const e=list.find(x=>x.pool+':'+x.addr===k),f=found[k];return `<div>🎉 Block found! ${esc(e.name||e.addr)}<small>Best share ${esc(fmtDiff(f.share))} reached network difficulty ${esc(fmtDiff(f.diff))} (${esc(fmtTime(f.at))}). Check the payout on <a href="https://mempool.space/address/${esc(e.addr)}" target="_blank" rel="noopener">mempool.space</a>.</small></div>`}).join('')+'<button type="button" id="fx">Dismiss</button>';
 }
-function saveH(){try{localStorage.setItem(HK,JSON.stringify(hist))}catch(e){}}
+function saveH(){try{let o=hist;if(API&&serverOk){const c=NOW()-7*864e5;o={};Object.keys(hist).forEach(k=>{o[k]=hist[k].filter(p=>p[0]>=c)})}localStorage.setItem(HK,JSON.stringify(o))}catch(e){}}
 const ADDR=/^(bc1[ac-hj-np-z02-9]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/i;
 const NOW=()=>Date.now();
 
@@ -45,14 +48,16 @@ function fmtDiff(d){d=Number(d);if(!d||isNaN(d))return '–';const u=['','K','M'
 function ago(ms){if(!ms)return '–';const s=Math.max(0,(NOW()-ms)/1000);if(s<60)return Math.round(s)+' s ago';if(s<3600)return Math.round(s/60)+' min ago';if(s<86400)return Math.round(s/3600)+' h ago';return Math.round(s/86400)+' days ago'}
 function fmtTime(t){return new Date(t).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}
 function odds(hr){ // expected blocks per day -> text
-  const d=netDiff||1.4e14;if(!hr)return {p:'–',y:'–'};
+  const d=netDiff||1.4e14;if(!hr)return {p:'–',y:'–',one:'–'};
   const perDay=hr*86400/(d*4294967296);
   const years=1/(perDay*365.25);
-  const pct=perDay*100;
-  const p=pct<0.0001?pct.toExponential(1)+' %':pct<0.01?pct.toFixed(5)+' %':pct.toFixed(4)+' %';
+  const pct=perDay*100,n=1/perDay;
+  const p=pct.toFixed(Math.min(10,Math.max(2,1-Math.floor(Math.log10(pct)))))+' %';
+  const one=n>=1e9?(n/1e9).toFixed(1)+'B':n>=1e6?(n/1e6).toFixed(1)+'M':n>=1e3?Math.round(n/1e3)+'K':Math.round(n).toLocaleString('en-GB');
   const y=years>=1e6?(years/1e6).toFixed(1)+'M years':years>=1000?Math.round(years).toLocaleString('en-GB')+' years':years.toFixed(1)+' years';
-  return {p,y};
+  return {p,y,one:'1 in '+one};
 }
+const CHANCE_TIP='The chance that a block found by your miners is yours on any given day. It is computed from your hashrate and the current network difficulty. "1 in N" means one chance in N per day.';
 async function getDiff(){try{const r=await fetch(API?API+'/proxy?t=diff':'https://blockchain.info/q/getdifficulty',{cache:'no-store'});if(r.ok){const v=parseFloat(await r.text());if(v>0){netDiff=v;diffLive=true}}}catch(e){}}
 
 function norm(pool,j){
@@ -64,7 +69,7 @@ function norm(pool,j){
   const hr=w.reduce((s,x)=>s+(x.hr||0),0);const last=w.reduce((m,x)=>Math.max(m,x.last||0),0)||null;
   return {hr,hr1d:null,workers:j.workersCount??w.length,best:w.reduce((m,x)=>Math.max(m,Number((j.workers||[]).find(y=>y.name===x.name)?.bestDifficulty)||0),0),bestever:j.bestDifficulty,last,w};
 }
-function pushHist(k,v){const a=hist[k]=hist[k]||[];const t=NOW();if(a.length&&t-a[a.length-1][0]<60000)return;a.push([t,v||0]);if(API)PEND.push({k,t,v:v||0});const CAP=API?6000:600;if(a.length>CAP)a.splice(0,a.length-CAP)}
+function pushHist(k,v){const a=hist[k]=hist[k]||[];const t=NOW();if(a.length&&t-a[a.length-1][0]<60000)return;a.push([t,v||0]);if(API)PEND.push({k,t,v:v||0});const CAP=API?20000:600;if(a.length>CAP)a.splice(0,a.length-CAP)}
 async function fetchOne(e){
   const k=e.pool+':'+e.addr;if(!data[k])data[k]={state:'loading'};render();
   try{
@@ -91,64 +96,114 @@ function spark(a){
   const last=a[a.length-1];
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Recent hashrate, latest ${esc(fmtHR(last[1]))}"><polygon points="3,${H-2} ${pts.join(' ')} ${W-3},${H-2}" fill="var(--acc2)" opacity=".15"/><polyline points="${pts.join(' ')}" fill="none" stroke="var(--acc2)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(last[0]).toFixed(1)}" cy="${Y(last[1]).toFixed(1)}" r="4" fill="var(--acc2)" stroke="var(--card)" stroke-width="2"/></svg>`;
 }
-function bigChart(){
-  const a=hist.total||[];const box=$('chart');
-  const tip=$('tip');
-  if(a.length<2){box.innerHTML='<div class="ph">The chart fills in as the page receives live data (one point every 2 minutes). Add a miner and keep the page open.</div>';box.appendChild(tip);$('chs').textContent='';return}
-  const W=900,H=240,L=62,R=14,T=14,B=26,max=Math.max(...a.map(x=>x[1]))*1.15||1,t0=a[0][0],t1=a[a.length-1][0];
-  const X=t=>L+(t-t0)/(t1-t0||1)*(W-L-R),Y=v=>T+(1-v/max)*(H-T-B);
-  let g='';for(let i=0;i<=4;i++){const v=max*i/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${L-8}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)" font-family="var(--mono)">${esc(fmtHR(v))}</text>`}
-  const pts=a.map(x=>X(x[0]).toFixed(1)+','+Y(x[1]).toFixed(1)).join(' ');
+// ---- hashrate charts with a period filter (24 h ... All, or a custom period) ----
+const RANGES=[['24 h',864e5],['7 days',6048e5],['1 month',2592e6],['3 months',7776e6],['1 year',31536e6],['All',0],['Custom',-1]];
+const CUSTOM=RANGES.length-1,RK='mineri-solo-range-v1';
+const RS={tot:{i:0,from:null,to:null},det:{i:0,from:null,to:null}};
+try{const q=JSON.parse(localStorage.getItem(RK)||'{}');['tot','det'].forEach(k=>{if(Number.isInteger(q[k])&&q[k]>=0&&q[k]<CUSTOM)RS[k].i=q[k]})}catch(e){}
+function saveR(){try{localStorage.setItem(RK,JSON.stringify({tot:RS.tot.i<CUSTOM?RS.tot.i:0,det:RS.det.i<CUSTOM?RS.det.i:0}))}catch(e){}}
+const pad2=n=>String(n).padStart(2,'0');
+const toLocal=ms=>{const d=new Date(ms);return d.getFullYear()+'-'+pad2(d.getMonth()+1)+'-'+pad2(d.getDate())+'T'+pad2(d.getHours())+':'+pad2(d.getMinutes())};
+function inRange(a,st){const r=RANGES[st.i][1];
+  if(r===-1){const f=st.from==null?-Infinity:st.from,t=st.to==null?Infinity:st.to;return a.filter(x=>x[0]>=f&&x[0]<=t)}
+  return r?a.filter(x=>x[0]>=NOW()-r):a}
+function mountRange(box,st,onChange){
+  box.innerHTML='<div class="rng" role="group" aria-label="Period">'+RANGES.map((r,i)=>'<button type="button" data-r="'+i+'">'+r[0]+'</button>').join('')+'</div><div class="cust" hidden><label>From <input type="datetime-local" data-f="from"></label><label>To <input type="datetime-local" data-f="to"></label></div>';
+  const cust=box.querySelector('.cust'),fi=box.querySelector('[data-f=from]'),ti=box.querySelector('[data-f=to]');
+  const paint=()=>{box.querySelectorAll('[data-r]').forEach(b=>b.classList.toggle('act',+b.dataset.r===st.i));cust.hidden=st.i!==CUSTOM};
+  box.addEventListener('click',ev=>{const b=ev.target.closest('[data-r]');if(!b)return;st.i=+b.dataset.r;
+    if(st.i===CUSTOM){if(st.to==null)st.to=NOW();if(st.from==null)st.from=st.to-864e5;fi.value=toLocal(st.from);ti.value=toLocal(st.to)}
+    paint();onChange()});
+  box.addEventListener('change',ev=>{const f=ev.target.dataset&&ev.target.dataset.f;if(!f)return;let v=ev.target.value?new Date(ev.target.value).getTime():null;if(Number.isNaN(v))v=null;if(v!=null&&f==='to')v+=59999;st[f]=v;onChange()});
+  paint();
+}
+function niceAxis(max){
+  if(!(max>0))return{ticks:[0,1],top:1,fmt:v=>v+' H/s'};
+  const U=['H/s','kH/s','MH/s','GH/s','TH/s','PH/s','EH/s'];let i=0,m=max;while(m>=1000&&i<U.length-1){m/=1000;i++}
+  const raw=m/4,p=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/p,step=(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*p;
+  const top=Math.ceil(m/step-1e-9)*step,k=Math.pow(1000,i),ticks=[];
+  for(let v=0;v<=top+step*1e-6;v+=step)ticks.push(v*k);
+  return{ticks,top:top*k,fmt:v=>(+(v/k).toFixed(2))+' '+U[i]};
+}
+function fmtAxisT(t,span){const d=new Date(t);
+  if(span<=864e5*1.5)return d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  if(span<=864e5*8)return d.toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
+  if(span<=864e5*400)return d.toLocaleDateString('en-GB',{day:'2-digit',month:'short'});
+  return d.toLocaleDateString('en-GB',{month:'short',year:'numeric'});
+}
+function fmtTip(t,span){return new Date(t).toLocaleString('en-GB',span>864e5*300?{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'}:{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})}
+function squash(a,n){ // average into at most n buckets, so a year of points stays light to draw
+  if(a.length<=n)return a;const t0=a[0][0],w=(a[a.length-1][0]-t0)/n||1,out=[];let cur=-1,sv=0,c=0,ts=0;
+  for(const p of a){const b=Math.min(n-1,Math.floor((p[0]-t0)/w));if(b!==cur){if(c)out.push([ts/c,sv/c]);cur=b;sv=0;c=0;ts=0}sv+=p[1];ts+=p[0];c++}
+  if(c)out.push([ts/c,sv/c]);return out;
+}
+function drawChart(box,all,o){
+  const a=squash(all,500);
+  if(a.length<2){box.innerHTML='<div class="ph">'+o.empty+'</div>';return}
+  const W=900,H=260,L=76,R=16,T=14,B=30,t0=a[0][0],t1=a[a.length-1][0],span=t1-t0,ax=niceAxis(Math.max(...a.map(x=>x[1])));
+  const X=t=>L+(t-t0)/(span||1)*(W-L-R),Y=v=>T+(1-v/(ax.top||1))*(H-T-B);
+  let g='';
+  ax.ticks.forEach(v=>{const y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="var(--grid)"/><text x="${L-8}" y="${(y+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--mut)" font-family="var(--mono)">${esc(ax.fmt(v))}</text>`});
+  for(let i=0;i<=4;i++){const t=t0+span*i/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-8}" text-anchor="${i===0?'start':i===4?'end':'middle'}" font-size="12" fill="var(--mut)">${esc(fmtAxisT(t,span))}</text>`}
+  // a long hole between two points means nothing was recorded (page closed), so the line is broken there instead of drawn across it
+  const dts=[];for(let i=1;i<a.length;i++)dts.push(a[i][0]-a[i-1][0]);
+  const gap=Math.max(20*60e3,4*(median(dts)||0)),segs=[];let cur=[a[0]];
+  for(let i=1;i<a.length;i++){if(a[i][0]-a[i-1][0]>gap){segs.push(cur);cur=[]}cur.push(a[i])}segs.push(cur);
+  let shapes='';
+  segs.forEach(sg=>{
+    if(sg.length<2){shapes+=`<circle cx="${X(sg[0][0]).toFixed(1)}" cy="${Y(sg[0][1]).toFixed(1)}" r="3" fill="${o.col}"/>`;return}
+    const pts=sg.map(p=>X(p[0]).toFixed(1)+','+Y(p[1]).toFixed(1)).join(' ');
+    shapes+=`<polygon points="${X(sg[0][0]).toFixed(1)},${H-B} ${pts} ${X(sg[sg.length-1][0]).toFixed(1)},${H-B}" fill="${o.col}" opacity=".14"/><polyline points="${pts}" fill="none" stroke="${o.col}" stroke-width="2" stroke-linejoin="round"/>`});
   const l=a[a.length-1];
-  g+=`<text x="${L}" y="${H-6}" font-size="11" fill="var(--mut)">${esc(fmtTime(t0))}</text><text x="${W-R}" y="${H-6}" text-anchor="end" font-size="11" fill="var(--mut)">${esc(fmtTime(t1))}</text>`;
-  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Total hashrate over time, latest ${esc(fmtHR(l[1]))}">${g}<polygon points="${L},${H-B} ${pts} ${W-R},${H-B}" fill="var(--acc)" opacity=".14"/><polyline points="${pts}" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round"/><line id="xh" y1="${T}" y2="${H-B}" stroke="var(--mut)" stroke-dasharray="3 3" style="display:none"/><circle id="dot" r="4" fill="var(--acc)" stroke="var(--card)" stroke-width="2" style="display:none"/><circle cx="${X(l[0])}" cy="${Y(l[1])}" r="4.5" fill="var(--acc)" stroke="var(--card)" stroke-width="2"/><rect id="hit" x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg>`;
-  box.appendChild(tip);
-  const svg=box.querySelector('svg'),hit=$('hit'),xh=$('xh'),dot=$('dot');
-  const mv=ev=>{const r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)/r.width*W;let b=a[0],bd=1e9;for(const p of a){const d=Math.abs(X(p[0])-px);if(d<bd){bd=d;b=p}}
+  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.label)}, latest ${esc(fmtHR(l[1]))}">${g}${shapes}<line class="xh" y1="${T}" y2="${H-B}" stroke="var(--mut)" stroke-dasharray="3 3" style="display:none"/><circle class="dot" r="4" fill="${o.col}" stroke="var(--card)" stroke-width="2" style="display:none"/><circle cx="${X(l[0]).toFixed(1)}" cy="${Y(l[1]).toFixed(1)}" r="4.5" fill="${o.col}" stroke="var(--card)" stroke-width="2"/><rect class="hit" x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg><div class="tip"></div>`;
+  const svg=box.querySelector('svg'),tip=box.querySelector('.tip'),xh=box.querySelector('.xh'),dot=box.querySelector('.dot'),hit=box.querySelector('.hit');
+  hit.addEventListener('pointermove',ev=>{const r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)/r.width*W;let b=a[0],bd=1e18;for(const p of a){const d=Math.abs(X(p[0])-px);if(d<bd){bd=d;b=p}}
     xh.setAttribute('x1',X(b[0]));xh.setAttribute('x2',X(b[0]));xh.style.display='';dot.setAttribute('cx',X(b[0]));dot.setAttribute('cy',Y(b[1]));dot.style.display='';
-    tip.style.display='block';tip.style.left=(X(b[0])/W*r.width)+'px';tip.style.top=(Y(b[1])/H*r.height)+'px';tip.textContent=fmtTime(b[0])+' · '+fmtHR(b[1])};
-  hit.addEventListener('pointermove',mv);hit.addEventListener('pointerleave',()=>{xh.style.display='none';dot.style.display='none';tip.style.display='none'});
-  const vals=a.map(x=>x[1]),avg=vals.reduce((s,v)=>s+v,0)/vals.length;
+    tip.textContent=fmtTip(b[0],span)+' · '+fmtHR(b[1]);tip.style.display='block';
+    // keep the tooltip inside the chart: clamp it sideways, and flip it below the point near the top
+    const y=Y(b[1])/H*r.height,w=tip.offsetWidth,x=Math.min(Math.max(X(b[0])/W*r.width,w/2+4),r.width-w/2-4);
+    tip.style.left=x+'px';tip.style.top=y+'px';tip.style.transform=y<46?'translate(-50%,16px)':'translate(-50%,-125%)'});
+  hit.addEventListener('pointerleave',()=>{xh.style.display='none';dot.style.display='none';tip.style.display='none'});
+}
+function bigChart(){
+  const full=hist.total||[],a=inRange(full,RS.tot);
+  drawChart($('chart'),a,{col:'var(--acc)',label:'Total hashrate over time',empty:full.length<2?'The chart fills in as the page receives live data (one point every 2 minutes). Add a miner and keep the page open.':'No data in this period. History is recorded while this page is open; pick another period.'});
+  if(a.length<2){$('chs').textContent='';return}
+  const vals=a.map(x=>x[1]),avg=vals.reduce((s2,v)=>s2+v,0)/vals.length;
   $('chs').textContent=`avg ${fmtHR(avg)} · max ${fmtHR(Math.max(...vals))} · ${a.length} points`;
 }
-const RNG=[['1 h',36e5],['6 h',216e5],['24 h',864e5],['7 days',6048e5],['All',0]];
 function detail(){
   const box=$('detail'),e=list.find(x=>x.pool+':'+x.addr===sel);
-  if(!e){box.className='';box.innerHTML='';return}
-  const k=sel,s=data[k],all=hist[k]||[],P=POOLS[e.pool];
-  const lim=RNG[rng][1],a=lim?all.filter(x=>x[0]>=NOW()-lim):all;
-  const vals=a.map(x=>x[1]),avg=vals.length?vals.reduce((p,v)=>p+v,0)/vals.length:0,mx=vals.length?Math.max(...vals):0,mn=vals.length?Math.min(...vals):0;
-  const d=s&&s.state==='ok'?s.d:null;
+  if(!e){box.className='';box.innerHTML='';box.dataset.k='';return}
+  const k=sel,s2=data[k],all=hist[k]||[],P=POOLS[e.pool];
+  if(box.dataset.k!==k){ // build the panel once per miner, so the period inputs keep what you typed while data refreshes
+    box.dataset.k=k;
+    box.innerHTML='<div class="dh"><div><h2 id="dt"></h2><div class="addr" id="da"></div></div><button class="ghost" id="dx" type="button">Close</button></div><div class="rbar" id="drbar"></div><div id="dchart"></div><div class="dstats" id="dst"></div>';
+    mountRange($('drbar'),RS.det,()=>{saveR();detail()});
+  }
   box.className='open';
-  box.innerHTML=`<div class="dh"><div><h2 id="dt">${esc(e.name||'Miner')} · history</h2><div class="addr">${esc(P.label)} · ${esc(e.addr)}</div></div><button class="ghost" id="dx" type="button">Close</button></div>
-  <div class="rng" role="group" aria-label="Range">${RNG.map((r,i)=>`<button type="button" data-r="${i}" class="${i===rng?'act':''}">${r[0]}</button>`).join('')}</div>
-  <div id="dchart"></div>
-  <div class="dstats"><div><span>Average</span><b>${esc(fmtHR(avg))}</b></div><div><span>Max</span><b>${esc(fmtHR(mx))}</b></div><div><span>Min</span><b>${esc(fmtHR(mn))}</b></div><div><span>Points</span><b>${a.length}</b></div>${d?`<div><span>Best share</span><b>${esc(fmtDiff(d.bestever))}</b></div><div><span>Workers</span><b>${esc(d.workers??'–')}</b></div>`:''}</div>`;
-  lineChart($('dchart'),a,'dtip');
+  $('dt').textContent=(e.name||'Miner')+' · history';$('da').textContent=P.label+' · '+e.addr;
+  const a=inRange(all,RS.det);
+  const vals=a.map(x=>x[1]),avg=vals.length?vals.reduce((p,v)=>p+v,0)/vals.length:0,mx=vals.length?Math.max(...vals):0,mn=vals.length?Math.min(...vals):0;
+  const d=s2&&s2.state==='ok'?s2.d:null;
+  drawChart($('dchart'),a,{col:'var(--acc2)',label:'Hashrate history',empty:all.length<2?'Not enough points yet. Keep the page open (one point every 2 minutes).':'No data in this period. Pick another period.'});
+  $('dst').innerHTML=`<div><span>Average</span><b>${esc(fmtHR(avg))}</b></div><div><span>Max</span><b>${esc(fmtHR(mx))}</b></div><div><span>Min</span><b>${esc(fmtHR(mn))}</b></div><div><span>Points</span><b>${a.length}</b></div>${d?`<div><span>Best share</span><b>${esc(fmtDiff(d.bestever))}</b></div><div><span>Workers</span><b>${esc(d.workers??'–')}</b></div>`:''}`;
 }
-function lineChart(box,a,tid){
-  if(a.length<2){box.innerHTML='<div class="ph">Not enough points for this range yet. Keep the page open (one point every 2 minutes).</div>';return}
-  const W=900,H=260,L=62,R=14,T=14,B=26,max=Math.max(...a.map(x=>x[1]))*1.15||1,t0=a[0][0],t1=a[a.length-1][0];
-  const X=t=>L+(t-t0)/(t1-t0||1)*(W-L-R),Y=v=>T+(1-v/max)*(H-T-B);
-  let g='';for(let i=0;i<=4;i++){const v=max*i/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${L-8}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)" font-family="var(--mono)">${esc(fmtHR(v))}</text>`}
-  g+=`<text x="${L}" y="${H-6}" font-size="11" fill="var(--mut)">${esc(fmtTime(t0))}</text><text x="${W-R}" y="${H-6}" text-anchor="end" font-size="11" fill="var(--mut)">${esc(fmtTime(t1))}</text>`;
-  const pts=a.map(x=>X(x[0]).toFixed(1)+','+Y(x[1]).toFixed(1)).join(' '),l=a[a.length-1];
-  box.innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Hashrate history, latest ${esc(fmtHR(l[1]))}">${g}<polygon points="${L},${H-B} ${pts} ${W-R},${H-B}" fill="var(--acc2)" opacity=".15"/><polyline points="${pts}" fill="none" stroke="var(--acc2)" stroke-width="2" stroke-linejoin="round"/><line id="dxh" y1="${T}" y2="${H-B}" stroke="var(--mut)" stroke-dasharray="3 3" style="display:none"/><circle id="ddot" r="4" fill="var(--acc2)" stroke="var(--card)" stroke-width="2" style="display:none"/><circle cx="${X(l[0])}" cy="${Y(l[1])}" r="4.5" fill="var(--acc2)" stroke="var(--card)" stroke-width="2"/><rect id="dhit" x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg><div id="${tid}"></div>`;
-  const tip=$(tid),svg=box.querySelector('svg'),xh=$('dxh'),dot=$('ddot');
-  $('dhit').addEventListener('pointermove',ev=>{const r=svg.getBoundingClientRect(),px=(ev.clientX-r.left)/r.width*W;let b=a[0],bd=1e9;for(const p of a){const dd=Math.abs(X(p[0])-px);if(dd<bd){bd=dd;b=p}}
-    xh.setAttribute('x1',X(b[0]));xh.setAttribute('x2',X(b[0]));xh.style.display='';dot.setAttribute('cx',X(b[0]));dot.setAttribute('cy',Y(b[1]));dot.style.display='';
-    tip.style.display='block';tip.style.left=(X(b[0])/W*r.width)+'px';tip.style.top=(Y(b[1])/H*r.height)+'px';tip.textContent=fmtTime(b[0])+' · '+fmtHR(b[1])});
-  $('dhit').addEventListener('pointerleave',()=>{xh.style.display='none';dot.style.display='none';tip.style.display='none'});
+function trendPct(k,cur,ms){const a=hist[k]||[];if(!a.length||!(cur>=0))return null;const c=NOW()-ms,tol=Math.max(ms*.2,6e5),w=a.filter(p=>Math.abs(p[0]-c)<=tol);if(!w.length)return null;const ref=w.reduce((q,p)=>q+p[1],0)/w.length;if(!(ref>0))return null;return (cur-ref)/ref*100}
+function chips(k,cur){
+  const h=[['1 h',36e5],['24 h',864e5],['7 days',6048e5]].map(([l,ms])=>{const p=trendPct(k,cur,ms);if(p==null)return '';const m=Math.abs(p),up=p>=1,dn=p<=-1;
+    return `<em class="tr ${up?'up':dn?'dn':'fl'}" title="Hashrate now compared with ${l} ago">${up?'▲':dn?'▼':'►'} ${m<10?m.toFixed(1):Math.round(m)}%<i>vs ${l}</i></em>`}).join('');
+  return h?`<div class="trends">${h}</div>`:'';
 }
 function tiles(){
   const ok=list.map(e=>data[e.pool+':'+e.addr]).filter(s=>s&&s.state==='ok');
-  const T=(l,v,s,hot)=>`<div class="tile${hot?' hot':''}"><span>${l}</span><b>${esc(v)}</b>${s?`<small>${esc(s)}</small>`:''}</div>`;
-  if(!ok.length){$('tiles').innerHTML=T('Addresses tracked',list.length,'')+T('Online','–','')+T('Hashrate total','–','',1)+T('Best share','–','')+T('Chance / day','–','')+T('Avg. time to block','–','');return}
+  const T=(l,v,s,hot,tt,html)=>`<div class="tile${hot?' hot':''}"${tt?` title="${esc(tt)}"`:''}><span>${l}</span><b>${esc(v)}</b>${s?`<small>${esc(s)}</small>`:''}${html||''}</div>`;
+  if(!ok.length){$('tiles').innerHTML=T('Addresses tracked',list.length,'')+T('Online','–','')+T('Hashrate total','–','',1)+T('Best share','–','')+T('Chance of a block per day','–','',0,CHANCE_TIP)+T('Avg. time to block','–','');return}
   const tot=ok.reduce((a,s)=>a+(s.d.hr||0),0),on=ok.filter(s=>s.d.last&&NOW()-s.d.last<6e5).length;
   const best=ok.reduce((m,s)=>Math.max(m,Number(s.d.bestever)||0),0),wk=ok.reduce((a,s)=>a+(Number(s.d.workers)||0),0);
   const o=odds(tot),h=hist.total||[];
   const pk=h.length?Math.max(...h.map(x=>x[1])):null;
-  $('tiles').innerHTML=T('Online',on+'/'+ok.length,list.length+' addresses, '+wk+' workers')+T('Hashrate total',fmtHR(tot),pk?'session max '+fmtHR(pk):'',1)+T('Best share',fmtDiff(best),'all time')+T('Chance per day',o.p,'to find a block, estimate')+T('Avg. time to block',o.y,diffLive?'live difficulty':'approximate difficulty');
+  $('tiles').innerHTML=T('Online',on+'/'+ok.length,list.length+' addresses, '+wk+' workers')+T('Hashrate total',fmtHR(tot),pk?'highest recorded '+fmtHR(pk):'',1,'',chips('total',tot))+T('Best share',fmtDiff(best),'all time')+T('Chance of a block per day',o.one,'= '+o.p+' per day · estimate',0,CHANCE_TIP)+T('Avg. time to block',o.y,diffLive?'live difficulty':'approximate difficulty');
 }
 
 function card(e,i){
@@ -156,7 +211,7 @@ function card(e,i){
   let pill='<span class="pill unk">loading</span>',body='';
   if(s.state==='ok'){
     const d=s.d,on=d.last&&NOW()-d.last<6e5,o=odds(d.hr);
-    pill=on?'<span class="pill on">● online</span>':'<span class="pill off">○ offline</span>';
+    pill=on?'<span class="pill on">online</span>':'<span class="pill off">offline</span>';
     body=`<div class="stats">
       <div><span>Hashrate (5 min)</span><b>${esc(fmtHR(d.hr))}</b></div>
       <div><span>Active workers</span><b>${esc(d.workers??'–')}</b></div>
@@ -164,9 +219,9 @@ function card(e,i){
       <div><span>Last share</span><b>${esc(ago(d.last))}</b></div>
       ${d.hr1d!=null?`<div><span>Hashrate (24 h)</span><b>${esc(fmtHR(d.hr1d))}</b></div>`:''}
       ${POOLS[e.pool].ck&&d.best?`<div><span>Best share, current round</span><b>${esc(fmtDiff(d.best))}</b></div>`:''}
-      <div><span>Chance per day</span><b>${esc(o.p)}</b></div>
+      <div title="${esc(CHANCE_TIP)}"><span>Chance of a block per day</span><b>${esc(o.one)}</b></div>
       <div><span>Avg. time / block</span><b>${esc(o.y)}</b></div>
-    </div><div class="spark">${spark(hist[k])}</div>`+(d.w.length?'<div class="workers">'+d.w.map(w=>`<div><span>${esc(w.name||'worker')}</span><span class="mono">${esc(fmtHR(w.hr))} · ${esc(ago(w.last))}</span></div>`).join('')+'</div>':'');
+    </div>${chips(k,d.hr)}<div class="spark">${spark(hist[k])}</div>`+(d.w.length?'<div class="workers">'+d.w.map(w=>`<div><span>${esc(w.name||'worker')}</span><span class="mono">${esc(fmtHR(w.hr))} · ${esc(ago(w.last))}</span></div>`).join('')+'</div>':'');
   }else if(s.state==='blocked'){
     pill='<span class="pill unk">link only</span>';
     body='<div class="note">Live data cannot be read here. Open the pool page for hashrate, workers and best share.</div>';
@@ -190,7 +245,7 @@ function card(e,i){
 function render(){
   checkFound();foundBanner();tiles();bigChart();detail();
   const g=$('g');
-  if(!list.length){g.innerHTML='<div class="empty">No addresses yet. Example: address <b>bc1q…</b> (the one set as user on your Bitaxe), pool <b>solo.ckpool.org</b>, name <b>Bitaxe Gamma 602</b>.</div>';$('mode').textContent='';return}
+  if(!list.length){g.innerHTML='<div class="empty">No miners yet. Click <b>+ Add miner</b> and enter the address <b>bc1q…</b> (the one set as user on your miner), the pool and a name.</div>';$('mode').textContent='';return}
   g.innerHTML=list.map(card).join('');
   const bl=list.some(e=>(data[e.pool+':'+e.addr]||{}).state==='blocked');
   $('mode').textContent=bl?'Some live data is blocked in this window. Pool links always work.':'';
@@ -202,17 +257,27 @@ $('f').addEventListener('submit',ev=>{
   if(!ADDR.test(a)){$('msg').textContent='The address looks invalid. It must start with bc1, 1 or 3.';return}
   if(list.some(e=>e.addr===a&&e.pool===p)){$('msg').textContent='This address is already added for this pool.';return}
   const ex=POOLS[p].ck&&list.find(e=>e.addr===a&&POOLS[e.pool]&&POOLS[e.pool].ck);
-  if(ex){const ok=ex.pool+':'+a,nk=p+':'+a;if(hist[ok]){hist[nk]=hist[ok];delete hist[ok];saveH();rekey(ok,nk)}if(data[ok]){data[nk]=data[ok];delete data[ok]}if(sel===ok)sel=nk;ex.pool=p;if(n)ex.name=n;save();$('msg').textContent='Server changed to '+POOLS[p].label+'. History kept.';$('a').value='';$('n').value='';render();fetchOne(ex);return}
-  list.push({addr:a,pool:p,name:n});save();$('msg').textContent='';$('a').value='';$('n').value='';
+  if(ex){const ok=ex.pool+':'+a,nk=p+':'+a;if(hist[ok]){hist[nk]=hist[ok];delete hist[ok];saveH();rekey(ok,nk)}if(data[ok]){data[nk]=data[ok];delete data[ok]}if(sel===ok)sel=nk;ex.pool=p;if(n)ex.name=n;save();flash('Server changed to '+POOLS[p].label+'. History kept.');$('a').value='';$('n').value='';closeAdd();render();fetchOne(ex);return}
+  list.push({addr:a,pool:p,name:n});save();$('msg').textContent='';$('a').value='';$('n').value='';closeAdd();
   render();fetchOne(list[list.length-1]);
 });
 function pick(c){const k=c.dataset.k;sel=sel===k?null:k;render();if(sel)$('detail').scrollIntoView({behavior:'smooth',block:'nearest'})}
 $('g').addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.classList.contains('card')){ev.preventDefault();pick(ev.target)}});
-$('detail').addEventListener('click',ev=>{if(ev.target.id==='dx'){sel=null;render();return}const b=ev.target.closest('[data-r]');if(b){rng=+b.dataset.r;detail()}});
+$('detail').addEventListener('click',ev=>{if(ev.target.id==='dx'){sel=null;render()}});
 $('g').addEventListener('click',ev=>{const rn=ev.target.closest('button.ren');if(rn){ev.stopPropagation();const e=list[+rn.dataset.i],n=prompt('Miner name',e.name||'');if(n!==null){e.name=n.trim();save();render()}return}const b=ev.target.closest('button.del');if(!b){if(ev.target.closest('a'))return;const c=ev.target.closest('.card');if(c)pick(c);return}ev.stopPropagation();const e=list[+b.dataset.i];delete hist[e.pool+':'+e.addr];list.splice(+b.dataset.i,1);save();saveH();render()});
+let flashT=null;
+function flash(t){const f=$('flash');f.textContent=t;clearTimeout(flashT);flashT=setTimeout(()=>{f.textContent=''},7000)}
+const addm=$('addm');
+function openAdd(){$('msg').textContent='';addm.hidden=false;setTimeout(()=>$('a').focus(),30)}
+function closeAdd(){addm.hidden=true;$('add').focus()}
+$('add').addEventListener('click',openAdd);$('addx').addEventListener('click',closeAdd);
+addm.addEventListener('click',ev=>{if(ev.target===addm)closeAdd()});
+const escKey=ev=>{if(ev.key==='Escape'&&!addm.hidden)closeAdd()};
+root.ownerDocument.addEventListener('keydown',escKey);_offs.push(()=>root.ownerDocument.removeEventListener('keydown',escKey));
+mountRange($('rbar'),RS.tot,()=>{saveR();bigChart()});
 $('r').addEventListener('click',refresh);
-$('found').addEventListener('click',ev=>{if(ev.target.id==='fx'){Object.keys(found).forEach(k=>{found[k].hidden=1});saveF();foundBanner()}});
-$('al').addEventListener('click',async()=>{if(!('Notification' in window)){$('msg').textContent='This browser does not support notifications.';return}const p=await Notification.requestPermission();$('al').textContent=p==='granted'?'Alerts on':'Alerts blocked'});
+$('found').addEventListener('click',ev=>{if(ev.target.id==='fx'){srvBlocks.forEach(x=>{seenB[x.txid]=1});try{localStorage.setItem('mineri-solo-blocks-seen-v1',JSON.stringify(seenB))}catch(e){}Object.keys(found).forEach(k=>{found[k].hidden=1});saveF();foundBanner()}});
+$('al').addEventListener('click',async()=>{if(!('Notification' in window)){flash('This browser does not support notifications.');return}const p=await Notification.requestPermission();$('al').textContent=p==='granted'?'Alerts on':'Alerts blocked'});
 
 const BASE=[
  {id:'de',host:'desolo.ckpool.org',port:3333,note:'ckpool solo, Germany.',url:'https://desolo.ckpool.org/'},
@@ -253,9 +318,11 @@ Object.keys(PH).forEach(k=>{PH[k]=(PH[k]||[]).map(x=>x[0]>1e10?[Math.floor(x[0]/
 function rec(id,ms){const a=PH[id]=PH[id]||[];a.push([nowM(),ms]);const c=nowM()-D30;PH[id]=a.filter(x=>x[0]>=c).slice(-6000);saveP()}
 function win(id,days){const c=nowM()-(days||30)*1440;return (PH[id]||[]).filter(x=>x[0]>=c)}
 function median(v){if(!v.length)return null;v=v.slice().sort((a,b)=>a-b);const m=v.length>>1;return v.length%2?v[m]:(v[m-1]+v[m])/2}
-function stats(id){const a=win(id,30);if(!a.length)return null;const ok=a.filter(x=>x[1]!=null).map(x=>x[1]);
+function stats(id){const r0=ALL().find(x=>x.id===id),sp0=r0&&SP[PK(r0)];
+  if(sp0&&sp0.n)return{n:sp0.n,ok:sp0.ok,avg:sp0.avg,med:sp0.med,min:sp0.best,rate:sp0.ok/sp0.n,sv:1};
+  const a=win(id,30);if(!a.length)return null;const ok=a.filter(x=>x[1]!=null).map(x=>x[1]);
   return{n:a.length,ok:ok.length,avg:ok.length?ok.reduce((p,v)=>p+v,0)/ok.length:null,med:median(ok),min:ok.length?Math.min(...ok):null,rate:ok.length/a.length}}
-function rankPools(){const a=[];ALL().forEach(r=>{const st=stats(r.id);if(direct(r)&&st&&st.ok>=3&&st.rate>=0.8)a.push({r,st})});return a.sort((x,y)=>x.st.med-y.st.med).slice(0,3)}
+function rankPools(){const a=[];ALL().forEach(r=>{const st=stats(r.id);if((direct(r)||(st&&st.sv))&&st&&st.ok>=(st.sv?2:3)&&st.rate>=0.8)a.push({r,st})});return a.sort((x,y)=>x.st.med-y.st.med).slice(0,5)}
 function bestPool(){return rankPools()[0]||null}
 async function ping(r){
   lat[r.id]={s:'run'};renderPools();
@@ -269,20 +336,70 @@ async function ping(r){
   }
   renderPools();
 }
+let SP={},SPM={};const PK=r=>r.host+':'+r.port;
 let sortMode='loc';try{sortMode=localStorage.getItem('mineri-solo-sort')||'loc'}catch(e){}
 function visible(){const o=ORDER[loc].filter(id=>ALL().some(r=>r.id===id)),l=o.concat(custom.map(r=>r.id).filter(id=>!o.includes(id)));
   if(sortMode!=='perf')return l;
-  const key=id=>{const r=ALL().find(x=>x.id===id),st=stats(id);if(!st||st.med==null)return [2,0];return [direct(r)?0:1,st.med/Math.max(st.rate,0.05)]};
+  const key=id=>{const r=ALL().find(x=>x.id===id),st=stats(id);if(!st||st.med==null)return [2,0];return [direct(r)||st.sv?0:1,st.med/Math.max(st.rate,0.05)]};
   return l.map((id,i)=>({id,i,k:key(id)})).sort((a,b)=>a.k[0]-b.k[0]||a.k[1]-b.k[1]||a.i-b.i).map(x=>x.id)}
+const REGIONS={iad1:'Washington, D.C.',lhr1:'London',fra1:'Frankfurt',cdg1:'Paris',dub1:'Dublin',arn1:'Stockholm',sfo1:'San Francisco',cle1:'Cleveland',pdx1:'Portland',sin1:'Singapore',syd1:'Sydney',hnd1:'Tokyo',bom1:'Mumbai',gru1:'São Paulo'};
+const RB=n=>n?`<span class="rb r${n>5?6:n}">${n}</span>`:'<span class="rb r0">–</span>';
+function latTrend(sp){
+  if(sp.med7==null||sp.medPrev==null)return '';
+  const d=sp.med7-sp.medPrev,th=Math.max(3,sp.medPrev*.05),t='Median of the last 7 days compared with the earlier days of the 30-day window. Lower latency is better.';
+  if(d<=-th)return `<em class="tr up" title="${t}">▼ ${Math.round(-d)} ms faster<i>vs earlier</i></em>`;
+  if(d>=th)return `<em class="tr dn" title="${t}">▲ ${Math.round(d)} ms slower<i>vs earlier</i></em>`;
+  return `<em class="tr fl" title="${t}">► stable<i>vs earlier</i></em>`;
+}
+function latSpark(d){
+  if(!d||d.length<2)return '';
+  const W=110,H=28,v=d.map(x=>x[1]),mn=Math.min(...v),sp=(Math.max(...v)-mn)||1;
+  const pts=d.map((x,i)=>(i/(d.length-1)*(W-4)+2).toFixed(1)+','+(H-4-(x[1]-mn)/sp*(H-8)).toFixed(1)).join(' ');
+  return `<svg class="lsp" viewBox="0 0 ${W} ${H}" role="img" aria-label="Median latency per day, last 30 days"><title>Median latency per day, last 30 days</title><polyline points="${pts}" fill="none" stroke="var(--acc2)" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+function minePools(){const m={};list.forEach(e=>{const P=POOLS[e.pool];if(!P)return;const k=P.label+':3333';(m[k]=m[k]||[]).push(e.name||'Miner')});return m}
+function renderRank(){
+  const box=$('prank');if(!box)return;
+  const all=Object.values(SP);
+  if(!API){box.innerHTML='';return}
+  if(!all.length){box.innerHTML='<div class="pbest none">The server ranking fills in as the hourly Solana cron runs: the first checks appear within an hour of this deploy, and a pool is ranked after 2 successful checks. An admin can run the first batch now with “Run server test now”.</div>';return}
+  const ranked=all.filter(p=>p.rank).sort((a,b)=>a.rank-b.rank),best=ranked[0],mine=minePools();
+  const reg=SPM.region?(REGIONS[SPM.region]||SPM.region):'the Vercel server';
+  const meta=`<div class="rk-meta">Server ranking, last 30 days · measured from <b>${esc(reg)}</b> by TCP connect to each pool’s stratum port, once an hour · last check ${esc(ago(SPM.lastAt))} · ${ranked.length} of ${all.length} pools ranked. Latency from your own network can differ from the server’s.</div>`;
+  let mp='';
+  if(list.length&&best){
+    mp='<div class="rk-h">Your miners</div><div class="mypools">'+list.map(e=>{
+      const P=POOLS[e.pool];if(!P)return '';const sp=SP[P.label+':3333'];
+      let v='<em class="tr fl">Not enough data yet</em>',main='<span class="rb r0">–</span>',line='No checks yet for this server.';
+      if(sp&&sp.rank){
+        const d=sp.med-best.med,ok=sp.rank<=3||d<=Math.max(10,best.med*.25);
+        main=RB(sp.rank);line=`#${sp.rank} of ${ranked.length} · median ${Math.round(sp.med)} ms`+(sp.rank>1?` · ${Math.round(d)} ms slower than #1`:' · the fastest');
+        v=ok?'<em class="tr up">Good choice</em>':`<em class="tr warn">Could be faster: ${esc(best.host)} is ${Math.round(d)} ms quicker</em>`;
+      }else if(sp){line=`${sp.ok} of ${sp.n} checks answered, not ranked yet`}
+      return `<div class="mp">${main}<div class="mp-b"><b>${esc(e.name||'Miner')}</b><span>${esc(P.label)}</span><small>${esc(line)}</small></div>${v}</div>`}).join('')+'</div>';
+  }
+  const pod='<div class="rk-h">Top 5</div><div class="podium">'+ranked.slice(0,5).map(p=>{
+    const mn=mine[p.host+':'+p.port];
+    return `<div class="pc r${p.rank}${mn?' mine':''}"><div class="pc-top">${RB(p.rank)}<span class="pc-tag">${['','Fastest','Runner-up','Third','Fourth','Fifth'][p.rank]||'#'+p.rank}</span>${mn?`<span class="minetag" title="Used by: ${esc(mn.join(', '))}">your miner</span>`:''}</div>
+<div class="pc-host">${esc(p.host)}<small>:${p.port}</small></div><div class="pc-ms">${Math.round(p.med)}<small> ms</small></div>
+<div class="pc-sub">avg ${Math.round(p.avg)} · best ${p.best} · ${Math.round(p.ok/p.n*100)}% answered</div>
+<div class="pc-foot">${latTrend(p)}${latSpark(p.daily)}</div></div>`}).join('')+'</div>';
+  box.innerHTML=meta+mp+pod;
+}
+async function loadPools(){
+  if(!API)return;
+  try{const r=await fetch(API+'/pools',{cache:'no-store'});if(!r.ok)return;const j=await r.json();SP={};(j.pools||[]).forEach(p=>{SP[p.host+':'+p.port]=p});SPM={lastAt:j.lastAt,region:j.region};renderPools()}catch(e){}
+}
 function renderPools(){
+  renderRank();
   $('psub').textContent=LOCSUB[loc]+(sortMode==='perf'?' Sorted by performance: lowest median response time over 30 days first, pools without data last.':'');$('psort').className=sortMode==='perf'?'act':'';$('ploc').className=sortMode==='perf'?'':'act';$('loc').value=loc;$('pauto').checked=auto;
   const ids=visible(),rk=rankPools(),bp=rk[0]||null,medal={};rk.forEach((x,i)=>medal[x.r.id]=i+1);
-  $('pbest').className='pbest'+(bp?'':' none');
+  $('pbest').className='pbest'+(bp?'':' none');$('pbest').style.display=Object.keys(SP).length?'none':'';
   $('pbest').innerHTML=bp?`Top ${rk.length} servers, last 30 days (lowest median response time):<div class="top3">${rk.map((x,i)=>`<div><span class="medal m${i+1}">${i+1}</span><b>${esc(x.r.host)}:${x.r.port}</b> · median ${Math.round(x.st.med)} ms · ${Math.round(x.st.rate*100)}% ok · ${x.st.n} checks</div>`).join('')}</div>`:'The top 3 servers of the last 30 days appear after at least 3 successful checks on a pool. Open the local HTML file and turn on auto-test.';
   $('plist').innerHTML=ids.map((id,i)=>{const r=ALL().find(x=>x.id===id),l=lat[id],st=stats(id);
     const cur=!l?'':l.s==='run'?'<span class="lat unk">testing…</span>':l.s==='ok'?`<span class="lat on">● ${l.ms} ms</span>`:l.s==='blocked'?'<span class="lat unk">blocked here</span>':'<span class="lat off">no HTTPS answer</span>';
     const stl=st?`30 d: median ${st.med!=null?Math.round(st.med)+' ms':'–'} · avg ${st.avg!=null?Math.round(st.avg)+' ms':'–'} · best ${st.min!=null?st.min+' ms':'–'} · ok ${st.ok}/${st.n} (${Math.round(st.rate*100)}%)`:'No tests yet';
-    return `<li><span class="rank">${i+1}</span><div><code>stratum+tcp://${esc(r.host)}:${r.port}</code>${!direct(r)?'<span class="bestb" title="This test hits the pool website, not the stratum server, so it is not comparable and is left out of the top 3">website test, not ranked</span>':''}${medal[id]?`<span class="medal m${medal[id]}" title="#${medal[id]} in the last 30 days">${medal[id]}</span>`:''}<div class="sub">${esc(r.note)}</div><div class="pst">${esc(stl)}</div></div><div class="pbtn">${cur}<button class="ghost" type="button" data-t="${esc(id)}">Test</button><button class="ghost" type="button" data-h="${esc(id)}">History</button><button class="ghost" type="button" data-c="${esc(id)}">Copy</button>${id[0]==='x'?`<button class="del" type="button" data-d="${esc(id)}">Remove</button>`:''}</div></li>`+(id===hsel?'<li class="hrow"><div id="phist"></div></li>':'')}).join('');
+    return `<li><span class="rank">${Object.keys(SP).length?RB((SP[PK(r)]||{}).rank):i+1}</span><div><code>stratum+tcp://${esc(r.host)}:${r.port}</code>${!direct(r)&&!SP[PK(r)]?'<span class="bestb" title="This test hits the pool website, not the stratum server, so it is not comparable and is left out of the top 3">website test, not ranked</span>':''}${medal[id]&&!Object.keys(SP).length?`<span class="medal m${medal[id]}" title="#${medal[id]} in the last 30 days">${medal[id]}</span>`:''}<div class="sub">${esc(r.note)}</div><div class="pst">${esc(stl)}</div>${SP[PK(r)]?`<div class="prow">${minePools()[PK(r)]?`<span class="minetag">your miner: ${esc(minePools()[PK(r)].join(', '))}</span>`:''}${latTrend(SP[PK(r)])}${latSpark(SP[PK(r)].daily)}</div>`:''}</div><div class="pbtn">${cur}<button class="ghost" type="button" data-t="${esc(id)}">Test</button><button class="ghost" type="button" data-h="${esc(id)}">History</button><button class="ghost" type="button" data-c="${esc(id)}">Copy</button>${id[0]==='x'?`<button class="del" type="button" data-d="${esc(id)}">Remove</button>`:''}</div></li>`+(id===hsel?'<li class="hrow"><div id="phist"></div></li>':'')}).join('');
   histPanel();
 }
 let hsel=null,hdays=30;
@@ -310,6 +427,10 @@ function pingChart(box,a){
 }
 function setTimer(){clearInterval(timer);if(auto)timer=setInterval(()=>ALL().forEach(ping),600000)}
 $('loc').addEventListener('change',e=>{loc=e.target.value;try{localStorage.setItem('mineri-solo-loc',loc)}catch(x){}renderPools()});
+if(!API)$('psrv').hidden=true;
+$('psrv').addEventListener('click',async()=>{const b=$('psrv');b.disabled=true;b.textContent='Testing…';
+  try{const r=await fetch(API+'/pools',{method:'POST'});if(r.status===403)flash('Only an admin can run the server test.');else if(!r.ok)flash('Server test failed ('+r.status+').');else{const j=await r.json();flash('Server test done: '+j.ok+' of '+j.pools+' pools answered.');await loadPools()}}catch(e){flash('Server test failed.')}
+  b.disabled=false;b.textContent='Run server test now'});
 $('pall').addEventListener('click',async()=>{await Promise.all(ALL().map(ping));
   if(ALL().every(r=>lat[r.id]&&lat[r.id].s==='blocked'))$('psub').textContent='Tests cannot run in this window (outgoing requests are blocked). Download the HTML file and open it in your browser, or use the terminal commands below.'});
 const setSort=m=>{sortMode=m;try{localStorage.setItem('mineri-solo-sort',m)}catch(e){}renderPools()};
@@ -372,6 +493,7 @@ async function boot(){
   }
   if(!serverOk)seedMiners();
   render();refresh();setInterval(refresh,120000);setInterval(render,30000);
+  loadPools();setInterval(loadPools,600000);loadBlocks();setInterval(loadBlocks,900000);
   const vis=()=>{if(root.ownerDocument.visibilityState==='hidden')flushHist()};
   root.ownerDocument.addEventListener('visibilitychange',vis);_offs.push(()=>root.ownerDocument.removeEventListener('visibilitychange',vis));
 }

@@ -54,6 +54,7 @@ model User {
   financialGoals       FinancialGoal[]
   miningMiners         MiningMiner[]
   miningPoints         MiningPoint[]
+  miningBlocks         MiningBlockFound[]
   solanaSettings       SolanaSettings?
   solanaLots           SolanaLot[]
   solanaBuyOrders      SolanaBuyOrder[]
@@ -1955,9 +1956,28 @@ model MiningMiner {
   name      String   @default("")
   sortOrder Int      @default(0)
   createdAt DateTime @default(now())
+  /// Last time the hourly cron looked for a block reward (coinbase) paid to this address.
+  blockCheckedAt DateTime?
 
   @@unique([userId, address, pool])
   @@index([userId])
+}
+
+/// A block found by one of the user's solo miners: a coinbase transaction paying the miner's address. One email per row.
+model MiningBlockFound {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  address    String
+  txid       String
+  height     Int?
+  rewardSats Int?
+  blockTime  DateTime?
+  emailed    Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+
+  @@unique([userId, txid])
+  @@index([userId, createdAt])
 }
 
 // Hashrate history, one point per refresh while the page is open. key is
@@ -1972,4 +1992,16 @@ model MiningPoint {
   v      Float
 
   @@index([userId, key, t])
+}
+
+/// One TCP-connect latency check of a solo-mining pool's stratum port, taken by the hourly Solana cron (server side).
+model MiningPoolPing {
+  id   String   @id @default(cuid())
+  host String
+  port Int
+  t    DateTime @default(now())
+  ms   Int? // connect time in ms; null = no answer
+
+  @@index([t])
+  @@index([host, port, t])
 }

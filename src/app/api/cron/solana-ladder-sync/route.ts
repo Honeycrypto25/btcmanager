@@ -1,12 +1,14 @@
 export const runtime = "nodejs";
 export const maxDuration = 300;
 
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest, NextResponse, after } from "next/server";
 import { syncLadderForAllUsers } from "@/lib/solana/ladder";
 import { expirePageCache } from "@/lib/page-cache";
 import { syncAllBotOrders, type OrdersSyncTrigger } from "@/lib/orders-sync";
 import { db } from "@/lib/db";
 import { ladderPace } from "@/lib/solana/ladder-pace";
+import { recordPoolPings } from "@/lib/mining/pool-ping";
+import { checkBlocksFound } from "@/lib/mining/block-check";
 
 /**
  * Light sync for the Solana ladder: settles executed limit buys and deposits their SOL as collateral right away.
@@ -53,5 +55,20 @@ export async function GET(req: NextRequest) {
     } catch (e) {
         console.error("nearestLimit failed", e);
     }
+    // Once an hour (whichever trigger comes first): measure the solo-mining pools for the ranking on /btc/mining, and
+    // look for a block found by a miner (email only then). Runs after the response, reuses this run's database
+    // connection, and never affects the sync result. Each step limits itself to one pass per hour.
+    after(async () => {
+        try {
+            await recordPoolPings();
+        } catch (e) {
+            console.error("recordPoolPings failed", e);
+        }
+        try {
+            await checkBlocksFound();
+        } catch (e) {
+            console.error("checkBlocksFound failed", e);
+        }
+    });
     return NextResponse.json({ results, bots, nearestLimit });
 }
