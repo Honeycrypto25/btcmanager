@@ -53,7 +53,7 @@ function odds(hr){ // expected blocks per day -> text
   const y=years>=1e6?(years/1e6).toFixed(1)+'M years':years>=1000?Math.round(years).toLocaleString('en-GB')+' years':years.toFixed(1)+' years';
   return {p,y};
 }
-async function getDiff(){try{const r=await fetch('https://blockchain.info/q/getdifficulty',{cache:'no-store'});if(r.ok){const v=parseFloat(await r.text());if(v>0){netDiff=v;diffLive=true}}}catch(e){}}
+async function getDiff(){try{const r=await fetch(API?API+'/proxy?t=diff':'https://blockchain.info/q/getdifficulty',{cache:'no-store'});if(r.ok){const v=parseFloat(await r.text());if(v>0){netDiff=v;diffLive=true}}}catch(e){}}
 
 function norm(pool,j){
   if(POOLS[pool]&&POOLS[pool].ck){
@@ -69,7 +69,9 @@ async function fetchOne(e){
   const k=e.pool+':'+e.addr;if(!data[k])data[k]={state:'loading'};render();
   try{
     const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),15000);
-    let r;try{r=await fetch(POOLS[e.pool].api(e.addr),{signal:ctl.signal,cache:'no-store'})}catch(x){if(!POOLS[e.pool].api2)throw x;r=await fetch(POOLS[e.pool].api2(e.addr),{signal:ctl.signal,cache:'no-store'})}clearTimeout(t);
+    let r;
+    if(API){r=await fetch(API+'/proxy?t=stats&pool='+(POOLS[e.pool].ck?'ck':'pp')+'&addr='+encodeURIComponent(e.addr),{signal:ctl.signal,cache:'no-store'})}
+    else{try{r=await fetch(POOLS[e.pool].api(e.addr),{signal:ctl.signal,cache:'no-store'})}catch(x){if(!POOLS[e.pool].api2)throw x;r=await fetch(POOLS[e.pool].api2(e.addr),{signal:ctl.signal,cache:'no-store'})}}clearTimeout(t);
     if(!r.ok){data[k]={state:r.status===404?'none':'err',why:'Pool replied '+r.status};}
     else{const d=norm(e.pool,await r.json());data[k]={state:'ok',d,at:NOW()};pushHist(k,d.hr);}
   }catch(err){data[k]={state:'blocked'}}
