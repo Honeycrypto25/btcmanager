@@ -52,6 +52,8 @@ model User {
   vanguardAccounts     VanguardAccount[]
   vanguardHoldings     VanguardHolding[]
   financialGoals       FinancialGoal[]
+  miningMiners         MiningMiner[]
+  miningPoints         MiningPoint[]
   solanaSettings       SolanaSettings?
   solanaLots           SolanaLot[]
   solanaBuyOrders      SolanaBuyOrder[]
@@ -1938,4 +1940,36 @@ model MortgageSettings {
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
+}
+
+// --- Solo miners dashboard (/btc/mining) ---
+// The tracked addresses, kept here (not in the browser) so every device sees
+// the same list. Pool is a key of the page's pool table: ck, de, fr, eu, st, pp.
+model MiningMiner {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  address   String
+  pool      String
+  name      String   @default("")
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, address, pool])
+  @@index([userId])
+}
+
+// Hashrate history, one point per refresh while the page is open. key is
+// "pool:address" for a miner or "total" for the sum; v is H/s. Points older
+// than 90 days are pruned on write; reads thin out anything older than 3 days.
+model MiningPoint {
+  id     String   @id @default(cuid())
+  userId String
+  user   User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  key    String
+  t      DateTime
+  v      Float
+
+  @@index([userId, key, t])
 }

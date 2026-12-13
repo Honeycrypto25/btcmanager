@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
     LayoutDashboard,
+    Pickaxe,
     Wallet,
     History,
     Lock,
@@ -66,6 +67,7 @@ const navEntries: NavEntry[] = [
             { name: 'iATH', href: '/btc/iath', icon: Target },
             { name: 'Analytics', href: '/btc/analytics', icon: LineChart },
             { name: 'Cycles', href: '/btc/cycle', icon: TrendingDown },
+            { name: 'Mining', href: '/btc/mining', icon: Pickaxe },
         ],
     },
     {
