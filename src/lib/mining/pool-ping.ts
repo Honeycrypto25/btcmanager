@@ -25,7 +25,7 @@ export const PING_POOLS: { host: string; port: number }[] = [
     { host: "mining.dmnd.work", port: 1000 },
 ];
 
-const KEEP_DAYS = 40;
+const KEEP_DAYS = 30; // older checks are deleted on every batch
 const MIN_GAP_MS = 50 * 60 * 1000; // one batch per hour, however many triggers call the cron
 const TIMEOUT_MS = 3000;
 

@@ -86,17 +86,41 @@ async function sendBlockEmail(b: { id: string; userId: string; address: string; 
     } catch {
         // the worker list is only a bonus in the email
     }
-    const when = b.blockTime ? b.blockTime.toLocaleString("ro-RO", { timeZone: "Europe/London", day: "2-digit", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "–";
-    const reward = b.rewardSats !== null ? (b.rewardSats / 1e8).toFixed(4) + " BTC" : "–";
-    const subject = `${test ? "[TEST] " : ""}🎉 Bloc găsit de ${names.join(" / ")}!`;
-    const html = `<div style="font-family:Helvetica,Arial,sans-serif;color:#111;max-width:560px">
-${test ? `<p style="background:#fff3cd;border:1px solid #e0c36a;padding:8px 12px;border-radius:6px;margin:0 0 12px"><b>Email de test.</b> Nu s-a găsit niciun bloc; blocul, tranzacția și recompensa de mai jos sunt inventate, doar ca să vezi cum arată mesajul real.</p>` : ""}<h2 style="margin:0 0 12px">🎉 Ai găsit un bloc Bitcoin!</h2>
-<p><b>Miner:</b> ${names.map(esc).join(" / ")}${rows.length ? ` (${rows.map((r) => esc(poolHost[r.pool] ?? r.pool)).join(", ")})` : ""}</p>
-<p><b>Adresă:</b> <code>${esc(b.address)}</code></p>
-<p><b>Bloc:</b> #${b.height ?? "–"} · <b>Recompensă:</b> ${reward} · <b>Găsit la:</b> ${esc(when)} (ora Londrei)</p>
-${ws.length ? `<p><b>Workeri pe această adresă</b> (cel mai bun share):<br>${ws.map((w, i) => `${esc(w.name || "worker")} · ${fmtDiff(w.best)}${i === 0 ? " ← probabil cel care a găsit blocul" : ""}`).join("<br>")}</p>` : ""}
-<p><a href="https://mempool.space/tx/${esc(b.txid)}">Tranzacția coinbase</a> · ${b.height ? `<a href="https://mempool.space/block/${b.height}">Blocul</a>` : ""}</p>
-<p style="color:#666;font-size:13px">Recompensa vine direct la adresa ta, dar poate fi cheltuită abia după 100 de confirmări (aproximativ 17 ore). Acest email se trimite doar când se găsește un bloc.</p>
+    const when = b.blockTime ? b.blockTime.toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) + " (London time)" : "–";
+    const rewardBtc = b.rewardSats !== null ? (b.rewardSats / 1e8).toFixed(4) : null;
+    const subject = `${test ? "[TEST] " : ""}🎉 BLOCK FOUND! ${names.join(" / ")} just solved a Bitcoin block`;
+    const GOLD = "#d9a441";
+    const row = (label: string, value: string) =>
+        `<tr><td style="padding:8px 0;color:#8a8478;font-size:13px;width:110px;vertical-align:top">${label}</td><td style="padding:8px 0;color:#1a1a1a;font-size:15px;font-weight:600">${value}</td></tr>`;
+    const button = (href: string, label: string, primary: boolean) =>
+        `<a href="${href}" style="display:inline-block;margin:4px 6px 4px 0;padding:12px 22px;border-radius:999px;font-size:15px;font-weight:700;text-decoration:none;${primary ? `background:${GOLD};color:#1a1200;border:2px solid ${GOLD}` : `background:#ffffff;color:#1a1a1a;border:2px solid ${GOLD}`}">${label}</a>`;
+    const html = `<div style="background:#f4efe6;padding:24px 12px;font-family:Helvetica,Arial,sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto;border-radius:16px;overflow:hidden;background:#ffffff;border:1px solid #e6dcc6">
+${test ? `<tr><td style="background:#fff3cd;padding:10px 20px;color:#5c4400;font-size:13px;line-height:1.4"><b>This is a test email.</b> No block was found: the block, transaction and reward below are made up, so you can see what the real message looks like.</td></tr>` : ""}
+<tr><td align="center" style="background:#111111;padding:34px 20px 28px;border-bottom:4px solid ${GOLD}">
+<div style="font-size:30px;letter-spacing:8px;line-height:1">🎉 🥳 ₿ 🥳 🎉</div>
+<div style="margin-top:14px;font-size:34px;font-weight:800;color:${GOLD};letter-spacing:1px;line-height:1.1">BLOCK FOUND!</div>
+<div style="margin-top:10px;font-size:16px;color:#f3ecdc">${names.map(esc).join(" / ")} just solved a Bitcoin block</div>
+</td></tr>
+<tr><td align="center" style="padding:28px 20px 8px">
+<div style="font-size:12px;letter-spacing:2px;color:#8a8478;text-transform:uppercase">Block reward</div>
+<div style="margin-top:6px;font-size:44px;font-weight:800;color:#1a1a1a;line-height:1.1">${rewardBtc !== null ? `${rewardBtc} <span style="color:${GOLD}">BTC</span>` : "–"}</div>
+<div style="margin-top:8px;font-size:15px;color:#4a463e">Congratulations! The lottery ticket paid off. 🍀</div>
+</td></tr>
+<tr><td style="padding:12px 28px 4px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-top:1px solid #eee5d2;border-bottom:1px solid #eee5d2">
+${row("Miner", names.map(esc).join(" / ") + (rows.length ? ` <span style="color:#8a8478;font-weight:400">(${rows.map((r) => esc(poolHost[r.pool] ?? r.pool)).join(", ")})</span>` : ""))}
+${row("Block", b.height ? "#" + b.height : "–")}
+${row("Found at", esc(when))}
+${row("Address", `<span style="font-family:Menlo,Consolas,monospace;font-size:12px;font-weight:400;word-break:break-all">${esc(b.address)}</span>`)}
+</table>
+</td></tr>
+${ws.length ? `<tr><td style="padding:14px 28px 0"><div style="font-size:13px;color:#8a8478;margin-bottom:6px">Workers on this address (best share)</div>${ws.map((w, i) => `<div style="font-size:15px;color:#1a1a1a;padding:2px 0">${esc(w.name || "worker")} · <b>${fmtDiff(w.best)}</b>${i === 0 ? ` <span style="color:#a06a00">← most likely the one that found it</span>` : ""}</div>`).join("")}</td></tr>` : ""}
+<tr><td style="padding:22px 28px 8px">
+${button(`https://mempool.space/tx/${esc(b.txid)}`, "View the transaction", true)}${b.height ? button(`https://mempool.space/block/${b.height}`, "View the block", false) : ""}
+</td></tr>
+<tr><td style="padding:12px 28px 28px;color:#6b665c;font-size:13px;line-height:1.5">The reward is paid straight to your address, but it can only be spent after 100 confirmations (about 17 hours). This email is sent only when a block is found.</td></tr>
+</table>
 </div>`;
     const from = process.env.REPORT_EMAIL_FROM ?? "Portfolio <reports@evama.net>";
     const res = await new Resend(apiKey).emails.send({ from, to, subject, html });

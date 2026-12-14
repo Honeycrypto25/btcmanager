@@ -409,16 +409,28 @@ function renderPools(){
   histPanel();
 }
 let hsel=null,hdays=30;
+const HS={};
+async function srvHist(r,days){
+  const k=PK(r)+'|'+days,c=HS[k];if(c&&NOW()-c.at<120000)return c.a;
+  const res=await fetch(API+'/pools/history?host='+encodeURIComponent(r.host)+'&port='+r.port+'&days='+days,{cache:'no-store'});
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  const a=((await res.json()).points)||[];HS[k]={at:NOW(),a};return a}
 function histPanel(){
   const box=$('phist'),r=ALL().find(x=>x.id===hsel);if(!box||!r)return
-  const a=win(hsel,hdays),ok=a.filter(x=>x[1]!=null);
-  const rows=a.slice(-15).reverse().map(x=>`<tr><td>${esc(fmtTime(x[0]*60000))}</td><td>${x[1]==null?'<span class="off">no answer</span>':x[1]+' ms'}</td></tr>`).join('');
-  box.innerHTML=`<div class="hbox"><div class="dh" style="margin-bottom:8px"><div><b>${esc(r.host)}:${r.port}</b> · check history</div><div class="row"><div class="rng" role="group" aria-label="Range">${[[1,'24 h'],[7,'7 days'],[30,'30 days']].map(([d,l])=>`<button type="button" data-hd="${d}" class="${d===hdays?'act':''}">${l}</button>`).join('')}</div><button class="ghost" type="button" id="hx">Close</button></div></div><div id="pgc" style="position:relative"></div><table><tr><th>Time</th><th>Result</th></tr>${rows||'<tr><td colspan="2">No checks in this range yet.</td></tr>'}</table></div>`;
-  pingChart($('pgc'),a);
+  const srv=!!(API&&SP[PK(r)]);
+  const draw=(a,label)=>{
+    const rows=a.slice(-15).reverse().map(x=>`<tr><td>${esc(fmtTime(x[0]*60000))}</td><td>${x[1]==null?'<span class="off">no answer</span>':x[1]+' ms'}</td></tr>`).join('');
+    box.innerHTML=`<div class="hbox"><div class="dh" style="margin-bottom:8px"><div><b>${esc(r.host)}:${r.port}</b> · ${label}</div><div class="row"><div class="rng" role="group" aria-label="Range">${[[1,'24 h'],[7,'7 days'],[30,'30 days']].map(([d,l])=>`<button type="button" data-hd="${d}" class="${d===hdays?'act':''}">${l}</button>`).join('')}</div><button class="ghost" type="button" id="hx">Close</button></div></div><div id="pgc" style="position:relative"></div><table><tr><th>Time</th><th>Result</th></tr>${rows||'<tr><td colspan="2">No checks in this range yet.</td></tr>'}</table></div>`;
+    pingChart($('pgc'),a)};
+  if(!srv){draw(win(hsel,hdays),'check history (this browser)');return}
+  const id=hsel,dd=hdays;
+  box.innerHTML='<div class="hbox"><div class="ph">Loading the server history…</div></div>';
+  srvHist(r,dd).then(a=>{if(hsel!==id||hdays!==dd)return;draw(a,'server check history (stratum round trip, hourly, kept 30 days)')})
+   .catch(()=>{if(hsel!==id||hdays!==dd)return;draw(win(id,dd),'check history (this browser; the server history could not be loaded)')})
 }
 function pingChart(box,a){
   const ok=a.filter(x=>x[1]!=null);
-  if(a.length<2){box.innerHTML='<div class="ph">Not enough checks yet. Turn on auto-test and keep the page open.</div>';return}
+  if(a.length<2){box.innerHTML='<div class="ph">Not enough checks yet. The server adds one batch an hour; or turn on auto-test here and keep the page open.</div>';return}
   const W=900,H=220,L=54,R=14,T=14,B=26,max=Math.max(10,...ok.map(x=>x[1]))*1.15,t0=a[0][0],t1=a[a.length-1][0];
   const X=t=>L+(t-t0)/(t1-t0||1)*(W-L-R),Y=v=>T+(1-v/max)*(H-T-B);
   let g='';for(let i=0;i<=4;i++){const v=max*i/4,y=Y(v);g+=`<line x1="${L}" x2="${W-R}" y1="${y}" y2="${y}" stroke="var(--grid)"/><text x="${L-8}" y="${y+4}" text-anchor="end" font-size="11" fill="var(--mut)" font-family="var(--mono)">${Math.round(v)} ms</text>`}
