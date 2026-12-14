@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Card, Button } from "@/components/ui/core";
+import { EvolutionCard, FlowCard, WeeklyCard, type AddrHist } from "./MiningCharts";
 
 interface Owner {
     person: string;
@@ -52,7 +53,12 @@ const CSS = `
 .ms-dot-on{animation:ms-pulse 2s infinite}
 .ms-glow::after{content:"";position:absolute;right:-40px;top:-40px;width:120px;height:120px;border-radius:9999px;background:radial-gradient(circle,var(--c),transparent 70%);opacity:.1;transition:opacity .3s;pointer-events:none}
 .ms-glow:hover::after{opacity:.22}
-@media (prefers-reduced-motion:reduce){.ms-rise,.ms-pop,.ms-ping::after,.ms-dot-on{animation:none!important}}
+.ms-rib{fill:none;transition:opacity .25s}
+.ms-flowp{fill:none;stroke-linecap:round;stroke-dasharray:1 17;animation:ms-flow var(--dur,3s) linear infinite;transition:opacity .25s}
+@keyframes ms-flow{to{stroke-dashoffset:-36}}
+.ms-bar rect{transform-box:fill-box;transform-origin:50% 100%;animation:ms-grow .8s cubic-bezier(.2,.8,.2,1) both;animation-delay:var(--bd,0s)}
+@keyframes ms-grow{from{transform:scaleY(0)}}
+@media (prefers-reduced-motion:reduce){.ms-rise,.ms-pop,.ms-ping::after,.ms-dot-on,.ms-flowp,.ms-bar rect{animation:none!important}}
 `;
 
 /** A number that glides to its new value instead of jumping. */
@@ -399,6 +405,8 @@ export default function MiningSplit({
     const [draft, setDraft] = useState<Draft | null>(null);
     const [openKeys, setOpenKeys] = useState<Set<string>>(new Set()); // miners whose statistics are open
     const [histCache, setHistCache] = useState<Record<string, Pts>>({}); // a miner opened again does not read the database again
+    const [addrHist, setAddrHist] = useState<Record<string, AddrHist>>({}); // hour by hour history per reward address, for the evolution and weekly charts
+    const [histTick, setHistTick] = useState(0);
     const onLoaded = useCallback((k: string, p: Pts) => setHistCache((c) => ({ ...c, [k]: p })), []);
     const toggleOpen = (k: string) =>
         setOpenKeys((o) => {
@@ -450,6 +458,34 @@ export default function MiningSplit({
         };
     }, [tick, dataUrl, onLocked]);
 
+    // the hourly history behind the evolution and weekly charts: read when the page opens, again after the owners change and every 10 minutes
+    useEffect(() => {
+        let cancelled = false;
+        (async () => {
+            try {
+                const r = await fetch(`${historyUrl}?all=1`, { cache: "no-store" });
+                if (r.status === 401 && onLocked) {
+                    if (!cancelled) onLocked();
+                    return;
+                }
+                if (!r.ok) return;
+                const j = (await r.json()) as { addresses: AddrHist[] };
+                if (!cancelled) setAddrHist(Object.fromEntries((j.addresses ?? []).filter((h) => h && Array.isArray(h.persons) && h.persons.length > 0).map((h) => [h.address, h])));
+            } catch {
+                // the charts simply stay as they were
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [historyUrl, histTick, onLocked]);
+    useEffect(() => {
+        const id = setInterval(() => {
+            if (document.visibilityState === "visible") setHistTick((t) => t + 1);
+        }, 600000);
+        return () => clearInterval(id);
+    }, []);
+
     // refresh by itself while the page is visible, and at once when the tab comes back
     useEffect(() => {
         const bump = () => {
@@ -474,6 +510,7 @@ export default function MiningSplit({
             if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
             setDraft(null);
             reload();
+            setHistTick((t) => t + 1);
         } catch (e) {
             setMsg((e as Error).message);
         } finally {
@@ -573,6 +610,10 @@ export default function MiningSplit({
                                 <p className="mt-3 text-xs text-muted">Work counts from the first sample and is never reset.</p>
                             </div>
                         </div>
+
+                        <FlowCard workers={a.workers} color={col} poolLabel={(p) => POOL_LABEL[p] ?? p} />
+                        {addrHist[a.address] && <EvolutionCard hist={addrHist[a.address]} color={col} />}
+                        {addrHist[a.address] && <WeeklyCard hist={addrHist[a.address]} color={col} />}
 
                         <div className="px-5 pb-5">
                             <h3 className="mb-3 mt-1.5 text-[15px] font-semibold text-foreground">Miners</h3>

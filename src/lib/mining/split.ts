@@ -3,6 +3,8 @@ import { db } from "@/lib/db";
 import { fetchWorkerStats, type WorkerStat } from "./pool-stats";
 import { computeShares, keyParts, liveExtra, splitSats, workerKey, type Owner, type ShareRow } from "./split-math";
 
+const HOUR_MS = 3600000;
+
 /**
  * Splitting a block reward between the people who own the miners.
  *
@@ -186,4 +188,84 @@ export async function getWorkerHistory(userId: string, key: string, days = 30): 
         select: { hour: true, ghs: true },
     });
     return rows.map((r) => [r.hour.getTime(), r.ghs / 1000]);
+}
+
+export interface AddressHistory {
+    address: string;
+    /** First hour of the arrays (ms). Every array has one value per hour from here to the current hour. */
+    t0: number;
+    persons: string[];
+    /** Hashrate of each person in TH/s for each hour (the owners as they are now, applied to the past too). */
+    ths: Record<string, number[]>;
+    /** Each person's share of all the work done up to and including each hour, in percent. */
+    share: Record<string, number[]>;
+}
+
+/**
+ * Hour by hour history of every reward address for the last `days` days (at most 84): what each person produced and the share of the work
+ * each one had at that hour. Work from before the window is added up in one grouped query, so the shares are cumulative since the first
+ * sample, as on the page. Read once when the page opens, not on every refresh.
+ */
+export async function getAddressHistory(userId: string, days = 84): Promise<AddressHistory[]> {
+    const d = Math.min(84, Math.max(1, Math.floor(days) || 84));
+    const nowH = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+    const n = d * 24;
+    const start = nowH - (n - 1) * HOUR_MS;
+    const [rows, before, ownerRows] = await Promise.all([
+        db.miningWork.findMany({ where: { userId, hour: { gte: new Date(start) } }, select: { key: true, hour: true, ghs: true } }),
+        db.miningWork.groupBy({ by: ["key"], where: { userId, hour: { lt: new Date(start) } }, _sum: { ghs: true } }),
+        db.miningOwner.findMany({ where: { userId } }),
+    ]);
+    const owners: Record<string, Owner[]> = {};
+    for (const o of ownerRows) (owners[o.key] ??= []).push({ person: o.person, percent: o.percent });
+    /** How a worker's work is split between people: its owners by percent, or everything to "Unassigned". */
+    const parts = (key: string): { person: string; f: number }[] => {
+        const list = owners[key] ?? [];
+        const sum = list.reduce((a, o) => a + o.percent, 0);
+        return list.length && sum > 0 ? list.map((o) => ({ person: o.person, f: o.percent / sum })) : [{ person: "Unassigned", f: 1 }];
+    };
+
+    const addresses = new Set<string>();
+    for (const r of rows) addresses.add(keyParts(r.key).address);
+    for (const b of before) addresses.add(keyParts(b.key).address);
+    const out: AddressHistory[] = [];
+    for (const address of addresses) {
+        const ths: Record<string, number[]> = {};
+        const base: Record<string, number> = {}; // work from before the window, per person
+        const arr = (p: string) => (ths[p] ??= new Array<number>(n).fill(0));
+        for (const b of before) {
+            if (keyParts(b.key).address !== address) continue;
+            for (const x of parts(b.key)) base[x.person] = (base[x.person] ?? 0) + ((b._sum.ghs ?? 0) / 1000) * x.f;
+        }
+        for (const p of Object.keys(base)) arr(p);
+        for (const r of rows) {
+            if (keyParts(r.key).address !== address) continue;
+            const i = Math.round((r.hour.getTime() - start) / HOUR_MS);
+            if (i < 0 || i >= n) continue;
+            for (const x of parts(r.key)) arr(x.person)[i] += (r.ghs / 1000) * x.f;
+        }
+        const persons = Object.keys(ths);
+        if (!persons.length) continue;
+        // skip the empty hours before the first sample
+        const baseTotal = Object.values(base).reduce((a, b) => a + b, 0);
+        let from = 0;
+        if (baseTotal <= 0) while (from < n && persons.every((p) => ths[p][from] === 0)) from++;
+        if (from >= n) continue;
+        const cum: Record<string, number> = Object.fromEntries(persons.map((p) => [p, base[p] ?? 0]));
+        const outThs: Record<string, number[]> = Object.fromEntries(persons.map((p) => [p, [] as number[]]));
+        const outShare: Record<string, number[]> = Object.fromEntries(persons.map((p) => [p, [] as number[]]));
+        for (let i = from; i < n; i++) {
+            let tot = 0;
+            for (const p of persons) {
+                cum[p] += ths[p][i];
+                tot += cum[p];
+            }
+            for (const p of persons) {
+                outThs[p].push(Math.round(ths[p][i] * 1000) / 1000);
+                outShare[p].push(tot > 0 ? Math.round((cum[p] / tot) * 10000) / 100 : 0);
+            }
+        }
+        out.push({ address, t0: start + from * HOUR_MS, persons, ths: outThs, share: outShare });
+    }
+    return out;
 }
