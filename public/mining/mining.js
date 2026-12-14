@@ -85,7 +85,10 @@ async function fetchOne(e){
     if(API){r=await fetch(API+'/proxy?t=stats&pool='+(POOLS[e.pool].ck?'ck':POOLS[e.pool].at?'at':'pp')+'&addr='+encodeURIComponent(e.addr),{signal:ctl.signal,cache:'no-store'})}
     else{try{r=await fetch(POOLS[e.pool].api(e.addr),{signal:ctl.signal,cache:'no-store'})}catch(x){if(!POOLS[e.pool].api2)throw x;r=await fetch(POOLS[e.pool].api2(e.addr),{signal:ctl.signal,cache:'no-store'})}}clearTimeout(t);
     if(!r.ok){data[k]={state:r.status===404?'none':'err',why:'Pool replied '+r.status};}
-    else{const d=norm(e.pool,await r.json());data[k]={state:'ok',d,at:NOW()};pushHist(k,d.hr);}
+    else{const d=norm(e.pool,await r.json());
+      // The best share is a record per miner: a new pool starts counting from zero, so keep the highest value seen on any pool.
+      const b=Number(d.bestever)||0;if(b>(e.rec||0)){e.rec=b;save()}else if((e.rec||0)>b)d.bestever=e.rec;
+      data[k]={state:'ok',d,at:NOW()};pushHist(k,d.hr);}
   }catch(err){data[k]={state:'blocked'}}
   totalHist();saveH();render();scheduleFlush();
 }
@@ -245,7 +248,7 @@ function card(e,i){
       <span class="hint">Details and history ›</span>
       <a class="main" href="${esc(P.page(e.addr))}" target="_blank" rel="noopener">Pool page</a>
       <a href="https://mempool.space/address/${esc(e.addr)}" target="_blank" rel="noopener">mempool.space</a>
-      <button class="ghost ren" type="button" data-i="${i}">Rename</button><button class="del" type="button" data-i="${i}">Delete</button>
+      <button class="ghost ren" type="button" data-i="${i}">Rename</button><button class="ghost chg" type="button" data-i="${i}">Change pool</button><button class="del" type="button" data-i="${i}">Delete</button>
     </div>
   </article>`;
 }
@@ -271,7 +274,7 @@ $('f').addEventListener('submit',ev=>{
 function pick(c){const k=c.dataset.k;sel=sel===k?null:k;render();if(sel)$('detail').scrollIntoView({behavior:'smooth',block:'nearest'})}
 $('g').addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.classList.contains('card')){ev.preventDefault();pick(ev.target)}});
 $('detail').addEventListener('click',ev=>{if(ev.target.id==='dx'){sel=null;render()}});
-$('g').addEventListener('click',ev=>{const rn=ev.target.closest('button.ren');if(rn){ev.stopPropagation();const e=list[+rn.dataset.i],n=prompt('Miner name',e.name||'');if(n!==null){e.name=n.trim();save();render()}return}const b=ev.target.closest('button.del');if(!b){if(ev.target.closest('a'))return;const c=ev.target.closest('.card');if(c)pick(c);return}ev.stopPropagation();openDel(+b.dataset.i)});
+$('g').addEventListener('click',ev=>{const cg=ev.target.closest('button.chg');if(cg){ev.stopPropagation();openChg(+cg.dataset.i);return}const rn=ev.target.closest('button.ren');if(rn){ev.stopPropagation();const e=list[+rn.dataset.i],n=prompt('Miner name',e.name||'');if(n!==null){e.name=n.trim();save();render()}return}const b=ev.target.closest('button.del');if(!b){if(ev.target.closest('a'))return;const c=ev.target.closest('.card');if(c)pick(c);return}ev.stopPropagation();openDel(+b.dataset.i)});
 let flashT=null;
 function flash(t){const f=$('flash');f.textContent=t;clearTimeout(flashT);flashT=setTimeout(()=>{f.textContent=''},7000)}
 const addm=$('addm');
@@ -285,7 +288,23 @@ function closeDel(){delm.hidden=true;delAt=-1;delFrom=null}
 $('delno').onclick=closeDel;
 delm.addEventListener('click',ev=>{if(ev.target===delm)closeDel()});
 $('delyes').onclick=()=>{const e=list[delAt];if(!e||e!==delFrom){closeDel();return}delete hist[e.pool+':'+e.addr];list.splice(delAt,1);closeDel();save();saveH();render()};
-const escKey=ev=>{if(ev.key!=='Escape')return;if(!delm.hidden)closeDel();else if(!addm.hidden)closeAdd()};
+const chm=$('chm');let chFrom=null;
+function openChg(i){const e=list[i];if(!e)return;chFrom=e;
+  const sel2=$('chp');sel2.innerHTML=$('p').innerHTML;
+  [...sel2.querySelectorAll('option')].forEach(o=>{if(o.value===e.pool||list.some(x=>x!==e&&x.addr===e.addr&&x.pool===o.value))o.remove()});
+  [...sel2.querySelectorAll('optgroup')].forEach(g=>{if(!g.children.length)g.remove()});
+  $('chd').innerHTML='Moves <b>'+esc(e.name||'this miner')+'</b> from '+esc(POOLS[e.pool].label)+' to another pool. Its hashrate history is kept and continues under the new pool. Change the pool in the miner as well (AxeOS, Pool): this only changes where this page reads the statistics.';
+  chm.hidden=false;setTimeout(()=>sel2.focus(),30)}
+function closeChg(){chm.hidden=true;chFrom=null}
+$('chno').onclick=closeChg;
+chm.addEventListener('click',ev=>{if(ev.target===chm)closeChg()});
+$('chyes').onclick=()=>{const e=chFrom,np=$('chp').value;if(!e||!np||!POOLS[np]||!list.includes(e)){closeChg();return}
+  if(list.some(x=>x!==e&&x.addr===e.addr&&x.pool===np)){closeChg();return}
+  const ok=e.pool+':'+e.addr,nk=np+':'+e.addr;
+  if(hist[ok]){hist[nk]=(hist[nk]||[]).concat(hist[ok]).sort((a,b)=>a[0]-b[0]);delete hist[ok];PEND.forEach(p=>{if(p.k===ok)p.k=nk});saveH();rekey(ok,nk)}
+  if(data[ok]){data[nk]=data[ok];delete data[ok]}
+  if(sel===ok)sel=nk;e.pool=np;save();closeChg();flash('Pool changed to '+POOLS[np].label+'. History kept.');render();fetchOne(e)};
+const escKey=ev=>{if(ev.key!=='Escape')return;if(!chm.hidden)closeChg();else if(!delm.hidden)closeDel();else if(!addm.hidden)closeAdd()};
 root.ownerDocument.addEventListener('keydown',escKey);_offs.push(()=>root.ownerDocument.removeEventListener('keydown',escKey));
 mountRange($('rbar'),RS.tot,()=>{saveR();bigChart()});
 $('r').addEventListener('click',refresh);

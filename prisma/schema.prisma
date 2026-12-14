@@ -1958,6 +1958,8 @@ model MiningMiner {
   createdAt DateTime @default(now())
   /// Last time the hourly cron looked for a block reward (coinbase) paid to this address.
   blockCheckedAt DateTime?
+  /// Best share ever seen for this address, across every pool it has mined on (a pool restarts the count when the miner moves).
+  bestShare Float @default(0)
 
   @@unique([userId, address, pool])
   @@index([userId])

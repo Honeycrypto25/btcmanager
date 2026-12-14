@@ -21,7 +21,7 @@ export async function GET() {
     const user = await currentUser();
     if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const rows = await db.miningMiner.findMany({ where: { userId: user.id }, orderBy: [{ sortOrder: "asc" }, { createdAt: "asc" }] });
-    return NextResponse.json({ miners: rows.map((r) => ({ addr: r.address, pool: r.pool, name: r.name })) });
+    return NextResponse.json({ miners: rows.map((r) => ({ addr: r.address, pool: r.pool, name: r.name, rec: r.bestShare })) });
 }
 
 /** PUT: replace the whole list (admin only). Miners removed here also lose their stored history. */
@@ -42,8 +42,12 @@ export async function PUT(req: NextRequest) {
     }
 
     const seen = new Set<string>();
-    const miners: { address: string; pool: string; name: string; sortOrder: number }[] = [];
-    for (const raw of body.miners as { addr?: unknown; pool?: unknown; name?: unknown }[]) {
+    // The best share is a record that only goes up, per address: keep the highest of what is stored (any pool) and what the page sends.
+    const stored = await db.miningMiner.findMany({ where: { userId }, select: { address: true, bestShare: true } });
+    const record = new Map<string, number>();
+    for (const s of stored) record.set(s.address, Math.max(record.get(s.address) ?? 0, s.bestShare));
+    const miners: { address: string; pool: string; name: string; sortOrder: number; bestShare: number }[] = [];
+    for (const raw of body.miners as { addr?: unknown; pool?: unknown; name?: unknown; rec?: unknown }[]) {
         const address = typeof raw?.addr === "string" ? raw.addr.trim() : "";
         const pool = typeof raw?.pool === "string" ? raw.pool : "";
         const name = typeof raw?.name === "string" ? raw.name.trim().slice(0, 60) : "";
@@ -51,7 +55,10 @@ export async function PUT(req: NextRequest) {
         const key = `${pool}:${address}`;
         if (seen.has(key)) continue;
         seen.add(key);
-        miners.push({ address, pool, name, sortOrder: miners.length });
+        const sent = typeof raw?.rec === "number" && Number.isFinite(raw.rec) && raw.rec > 0 ? raw.rec : 0;
+        const best = Math.max(sent, record.get(address) ?? 0);
+        record.set(address, best);
+        miners.push({ address, pool, name, sortOrder: miners.length, bestShare: best });
     }
 
     const keys = [...seen, "total"];
@@ -63,7 +70,7 @@ export async function PUT(req: NextRequest) {
             db.miningMiner.upsert({
                 where: { userId_address_pool: { userId, address: m.address, pool: m.pool } },
                 create: { userId, ...m },
-                update: { name: m.name, sortOrder: m.sortOrder },
+                update: { name: m.name, sortOrder: m.sortOrder, bestShare: m.bestShare },
             }),
         ),
         db.miningPoint.deleteMany({ where: { userId, key: { notIn: keys } } }),
