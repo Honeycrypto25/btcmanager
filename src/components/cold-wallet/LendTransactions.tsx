@@ -208,6 +208,7 @@ export function LendTransactions({
 
     return (
         <div className="space-y-4">
+            {lend.chainNote && <p className="text-xs text-amber-300">{lend.chainNote}</p>}
             <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
                 <Kpi label="Tranzacții" value={String(ok.length)} note={rows.length !== ok.length ? `${rows.length - ok.length} eșuate` : "toate reușite"} />
                 <Kpi

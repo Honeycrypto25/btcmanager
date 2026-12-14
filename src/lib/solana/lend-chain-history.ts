@@ -28,6 +28,22 @@ const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const TOKEN_ACCOUNT_RENT_SOL = 0.00203928;
 const FOREVER = 60 * 60 * 24 * 365;
 
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+const isRateLimit = (err: unknown) => /429|too many requests|rate.?limit/i.test(err instanceof Error ? err.message : String(err));
+
+/** RPC call that waits and tries again when the node answers 429 (free plans allow only a few requests per second). */
+async function rpc<T>(fn: () => Promise<T>): Promise<T> {
+    const waits = [700, 1500, 3000];
+    for (let i = 0; ; i++) {
+        try {
+            return await fn();
+        } catch (err) {
+            if (!isRateLimit(err) || i >= waits.length) throw err;
+            await sleep(waits[i]);
+        }
+    }
+}
+
 /** unstable_cache that falls back to a plain call if the cache cannot be used here (never lets caching break the page). */
 async function memo<T>(key: string[], seconds: number, fn: () => Promise<T>): Promise<T> {
     try {
@@ -55,7 +71,7 @@ async function lendPrograms(connection: Connection, knownSigs: string[]): Promis
     const learned = await memo(["lend-programs-v1", ...sigs], 30 * 24 * 3600, async () => {
         const sets: Set<string>[] = [];
         for (const s of sigs) {
-            const tx = await connection.getParsedTransaction(s, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+            const tx = await rpc(() => connection.getParsedTransaction(s, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }));
             if (!tx?.meta) throw new Error(`Tranzacția ${s} nu a putut fi citită de pe lanț`);
             sets.push(invokedPrograms(tx.meta.logMessages));
         }
@@ -75,7 +91,7 @@ export interface ChainLendTx {
 type Parsed = { lend: false } | ({ lend: true } & ChainLendTx);
 
 async function parseTx(connection: Connection, signature: string, wallet: string, programs: string[], atIso: string): Promise<Parsed> {
-    const tx = await connection.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+    const tx = await rpc(() => connection.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }));
     if (!tx?.meta) throw new Error(`Tranzacția ${signature} nu a putut fi citită`);
     const meta = tx.meta;
     if (meta.err) return { lend: false };
@@ -103,35 +119,55 @@ async function parseTx(connection: Connection, signature: string, wallet: string
     return { lend: true, signature, at: atIso, wallet, solDelta: sol, usdcDelta: usdc };
 }
 
+export interface ChainScan {
+    txs: ChainLendTx[];
+    /** Transactions that could not be read (usually the RPC node's rate limit) and are tried again on the next visit. */
+    failed: number;
+    /** Set when the whole scan could not run. */
+    error: string | null;
+}
+
 /**
  * Lend transactions of `wallets` newer than `sinceMs` that are not in `known` (what Fluid already lists).
  * `calibration` = signatures Fluid lists for this position (needs a deposit and a payback) used to learn the programs.
+ * Requests are paced and retried on 429; a transaction that still fails is counted in `failed` (never cached, so the next visit retries it).
  */
-export async function chainLendTransactions(wallets: string[], known: Set<string>, calibration: string[], sinceMs: number): Promise<ChainLendTx[]> {
+export async function chainLendTransactions(wallets: string[], known: Set<string>, calibration: string[], sinceMs: number): Promise<ChainScan> {
     const out: ChainLendTx[] = [];
+    let failed = 0;
     try {
-        const connection = new Connection(getRpcUrl(), "confirmed");
+        const connection = new Connection(getRpcUrl(), { commitment: "confirmed", disableRetryOnRateLimit: true });
         const programs = await lendPrograms(connection, calibration);
-        if (programs.length === 0) return out;
+        if (programs.length === 0) return { txs: out, failed, error: null };
         const seen = new Set<string>();
+        const deadline = Date.now() + 12_000; // stop reading after 12 s so a slow or limited node can never stall the page
         for (const wallet of wallets) {
-            const sigs = await connection.getSignaturesForAddress(new PublicKey(wallet), { limit: 40 });
-            const fresh = sigs.filter((s) => !s.err && !known.has(s.signature) && !seen.has(s.signature) && s.blockTime != null && Number(s.blockTime) * 1000 >= sinceMs).slice(0, 15);
+            const sigs = await rpc(() => connection.getSignaturesForAddress(new PublicKey(wallet), { limit: 100 }));
+            const fresh = sigs.filter((s) => !s.err && !known.has(s.signature) && !seen.has(s.signature) && s.blockTime != null && Number(s.blockTime) * 1000 >= sinceMs).slice(0, 25);
             for (const s of fresh) {
                 seen.add(s.signature);
                 const at = new Date(Number(s.blockTime) * 1000).toISOString();
+                if (Date.now() > deadline) {
+                    failed++;
+                    continue;
+                }
                 try {
-                    const parsed = await memo(["lend-chain-tx-v1", s.signature, wallet, programs.join(",")], FOREVER, () => parseTx(connection, s.signature, wallet, programs, at));
+                    const parsed = await memo(["lend-chain-tx-v1", s.signature, wallet, programs.join(",")], FOREVER, async () => {
+                        await sleep(150); // only runs on a cache miss: keeps a first scan under the node's request limit
+                        return parseTx(connection, s.signature, wallet, programs, at);
+                    });
                     if (parsed.lend) out.push(parsed);
                 } catch (err) {
+                    failed++;
                     console.warn("[lend-chain] could not read", s.signature, (err as Error).message);
                 }
             }
         }
     } catch (err) {
         console.warn("[lend-chain] scan failed:", (err as Error).message);
+        return { txs: out.sort((a, b) => (a.at < b.at ? 1 : -1)), failed, error: (err as Error).message };
     }
-    return out.sort((a, b) => (a.at < b.at ? 1 : -1));
+    return { txs: out.sort((a, b) => (a.at < b.at ? 1 : -1)), failed, error: null };
 }
 
 /** SOL price (USD) at the minute of a transaction, from Binance 1-minute candles. Null when unavailable. */
