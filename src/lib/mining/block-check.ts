@@ -50,6 +50,10 @@ async function coinbaseTxs(addr: string): Promise<Cb[]> {
 /** Workers on the address with their best share, from the pool (best effort; the email works without it). */
 async function workers(pool: string, addr: string): Promise<Worker[]> {
     try {
+        if (pool === "at") {
+            const j = (await getJson(`https://w9hv08n3kh.execute-api.us-east-1.amazonaws.com/prod/api/v2/dashboard/${encodeURIComponent(addr)}`)) as { workers?: { name?: string; bestShare?: { difficulty?: number } }[] };
+            return (j.workers ?? []).map((w) => ({ name: String(w.name ?? "").split(".").slice(1).join(".") || String(w.name ?? ""), best: Number(w.bestShare?.difficulty) || 0 }));
+        }
         if (pool === "pp") {
             const j = (await getJson(`https://public-pool.io:40557/api/client/${encodeURIComponent(addr)}`)) as { workers?: { name?: string; bestDifficulty?: number | string }[] };
             return (j.workers ?? []).map((w) => ({ name: String(w.name ?? ""), best: Number(w.bestDifficulty) || 0 }));
@@ -79,7 +83,7 @@ async function sendBlockEmail(b: { id: string; userId: string; address: string; 
     if (!apiKey || !to) return false;
     const rows = await db.miningMiner.findMany({ where: { userId: b.userId, address: b.address }, orderBy: { sortOrder: "asc" } });
     const names = [...new Set(rows.map((r) => r.name.trim() || "Miner fără nume"))];
-    const poolHost: Record<string, string> = { ck: "solo.ckpool.org", de: "desolo.ckpool.org", fr: "frsolo.ckpool.org", eu: "eusolo.ckpool.org", st: "stratum.ckpool.org", pp: "public-pool.io" };
+    const poolHost: Record<string, string> = { ck: "solo.ckpool.org", de: "desolo.ckpool.org", fr: "frsolo.ckpool.org", eu: "eusolo.ckpool.org", st: "stratum.ckpool.org", pp: "public-pool.io", at: "solo.atlaspool.io" };
     let ws: Awaited<ReturnType<typeof workers>> = [];
     try {
         ws = (await workers(rows[0]?.pool ?? "ck", b.address)).sort((x, y) => y.best - x.best);

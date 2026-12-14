@@ -7,7 +7,9 @@ const KEY='mineri-solo-v1',HK='mineri-solo-hist-v1';
 function CK(h){return {label:h,ck:1,api:a=>'https://solo.ckpool.org/users/'+a,api2:a=>'https://raw.stats.ckpool.org/users/'+a,page:a=>'https://solo.ckpool.org/users/'+a}}
 const POOLS={
   ck:CK('solo.ckpool.org'),de:CK('desolo.ckpool.org'),fr:CK('frsolo.ckpool.org'),eu:CK('eusolo.ckpool.org'),st:CK('stratum.ckpool.org'),
-  pp:{label:'public-pool.io',api:a=>'https://public-pool.io:40557/api/client/'+a,page:a=>'https://web.public-pool.io/#/app/'+a}
+  pp:{label:'public-pool.io',api:a=>'https://public-pool.io:40557/api/client/'+a,page:a=>'https://web.public-pool.io/#/app/'+a},
+  // AtlasPool: the API its own dashboard uses (not documented by the pool, so it may change).
+  at:{label:'solo.atlaspool.io',at:1,api:a=>'https://w9hv08n3kh.execute-api.us-east-1.amazonaws.com/prod/api/v2/dashboard/'+a,page:a=>'https://atlaspool.io/dashboard.html?wallet='+a}
 };
 const $=id=>root.querySelector('#'+id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -65,6 +67,11 @@ function norm(pool,j){
     const w=(j.worker||[]).map(x=>({name:(x.workername||'').split('.').slice(1).join('.')||x.workername,hr:parseHR(x.hashrate5m??x.hashrate1m),last:x.lastshare?x.lastshare*1000:null}));
     return {hr:parseHR(j.hashrate5m??j.hashrate1m),hr1d:parseHR(j.hashrate1d),workers:j.workers??w.length,best:j.bestshare,bestever:j.bestever,last:j.lastshare?j.lastshare*1000:null,w};
   }
+  if(POOLS[pool]&&POOLS[pool].at){
+    const aw=(j.workers||[]).map(x=>({name:String(x.name||'').split('.').slice(1).join('.')||String(x.name||''),hr:Number(x.currentHashrate)||0,last:x.lastSeen?x.lastSeen*1000:null,h1d:Number(x.avgHashrate24h)||0,best:Number(x.bestShare&&x.bestShare.difficulty)||0}));
+    const bestAll=Number(j.bestShare&&j.bestShare.difficulty)||aw.reduce((m,x)=>Math.max(m,x.best),0);
+    return {hr:Number(j.currentHashrate)||aw.reduce((s,x)=>s+x.hr,0),hr1d:aw.reduce((s,x)=>s+x.h1d,0),workers:j.activeWorkers??aw.length,best:bestAll,bestever:bestAll,last:aw.reduce((m,x)=>Math.max(m,x.last||0),0)||null,w:aw.map(x=>({name:x.name,hr:x.hr,last:x.last}))};
+  }
   const w=(j.workers||[]).map(x=>({name:x.name,hr:Number(x.hashRate),last:x.lastSeen?Date.parse(x.lastSeen):null}));
   const hr=w.reduce((s,x)=>s+(x.hr||0),0);const last=w.reduce((m,x)=>Math.max(m,x.last||0),0)||null;
   return {hr,hr1d:null,workers:j.workersCount??w.length,best:w.reduce((m,x)=>Math.max(m,Number((j.workers||[]).find(y=>y.name===x.name)?.bestDifficulty)||0),0),bestever:j.bestDifficulty,last,w};
@@ -75,7 +82,7 @@ async function fetchOne(e){
   try{
     const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),15000);
     let r;
-    if(API){r=await fetch(API+'/proxy?t=stats&pool='+(POOLS[e.pool].ck?'ck':'pp')+'&addr='+encodeURIComponent(e.addr),{signal:ctl.signal,cache:'no-store'})}
+    if(API){r=await fetch(API+'/proxy?t=stats&pool='+(POOLS[e.pool].ck?'ck':POOLS[e.pool].at?'at':'pp')+'&addr='+encodeURIComponent(e.addr),{signal:ctl.signal,cache:'no-store'})}
     else{try{r=await fetch(POOLS[e.pool].api(e.addr),{signal:ctl.signal,cache:'no-store'})}catch(x){if(!POOLS[e.pool].api2)throw x;r=await fetch(POOLS[e.pool].api2(e.addr),{signal:ctl.signal,cache:'no-store'})}}clearTimeout(t);
     if(!r.ok){data[k]={state:r.status===404?'none':'err',why:'Pool replied '+r.status};}
     else{const d=norm(e.pool,await r.json());data[k]={state:'ok',d,at:NOW()};pushHist(k,d.hr);}

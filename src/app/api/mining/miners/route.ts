@@ -4,7 +4,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 
-const POOLS = new Set(["ck", "de", "fr", "eu", "st", "pp"]);
+const POOLS = new Set(["ck", "de", "fr", "eu", "st", "pp", "at"]);
 const ADDR = /^(bc1[ac-hj-np-z02-9]{11,87}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$/i;
 const MAX_MINERS = 50;
 
