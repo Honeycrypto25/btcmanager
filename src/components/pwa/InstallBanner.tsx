@@ -100,7 +100,7 @@ export function InstallBanner() {
         }
     };
 
-    if (!visible || pathname?.startsWith("/auth")) return null;
+    if (!visible || pathname?.startsWith("/auth") || pathname?.startsWith("/share")) return null;
 
     return (
         <div

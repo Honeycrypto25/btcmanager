@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { ladderPace } from "@/lib/solana/ladder-pace";
 import { recordPoolPings } from "@/lib/mining/pool-ping";
 import { checkBlocksFound } from "@/lib/mining/block-check";
+import { recordWork } from "@/lib/mining/split";
 
 /**
  * Light sync for the Solana ladder: settles executed limit buys and deposits their SOL as collateral right away.
@@ -56,13 +57,18 @@ export async function GET(req: NextRequest) {
         console.error("nearestLimit failed", e);
     }
     // Once an hour (whichever trigger comes first): measure the solo-mining pools for the ranking on /btc/mining, and
-    // look for a block found by a miner (email only then). Runs after the response, reuses this run's database
+    // save each worker's hourly hashrate for the reward split, and look for a block found by a miner (email only then). Runs after the response, reuses this run's database
     // connection, and never affects the sync result. Each step limits itself to one pass per hour.
     after(async () => {
         try {
             await recordPoolPings();
         } catch (e) {
             console.error("recordPoolPings failed", e);
+        }
+        try {
+            await recordWork(); // before the block check, so a split saved for a new block includes this hour
+        } catch (e) {
+            console.error("recordWork failed", e);
         }
         try {
             await checkBlocksFound();

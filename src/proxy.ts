@@ -56,6 +56,6 @@ export default withAuth(
 
 export const config = {
     matcher: [
-        "/((?!api|_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.webmanifest).*)",
+        "/((?!api|share(?:/|$)|_next/static|_next/image|favicon.ico|sw\\.js|manifest\\.webmanifest).*)",
     ],
 };

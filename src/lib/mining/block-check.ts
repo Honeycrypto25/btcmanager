@@ -1,6 +1,7 @@
 import "server-only";
 import { Resend } from "resend";
 import { db } from "@/lib/db";
+import { freezeSplit } from "@/lib/mining/split";
 
 /**
  * Looks for a block found by one of the user's solo miners and emails the owner, only then. A solo-mined block pays its
@@ -157,8 +158,13 @@ export async function checkBlocksFound(): Promise<{ checked: number; found: numb
         for (const tx of txs) {
             if (!tx.time || tx.time * 1000 < since) continue;
             try {
-                await db.miningBlockFound.create({ data: { userId, address, txid: tx.txid, height: tx.height, rewardSats: tx.rewardSats, blockTime: new Date(tx.time * 1000) } });
+                const created = await db.miningBlockFound.create({ data: { userId, address, txid: tx.txid, height: tx.height, rewardSats: tx.rewardSats, blockTime: new Date(tx.time * 1000) } });
                 found++;
+                try {
+                    await freezeSplit(userId, address, created.id, created.rewardSats); // the split of this reward between the owners, saved now
+                } catch (err) {
+                    console.warn("[mining] could not save the reward split:", (err as Error).message);
+                }
             } catch {
                 // already recorded (unique userId + txid)
             }

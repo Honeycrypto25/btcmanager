@@ -1,0 +1,65 @@
+import "server-only";
+
+/** One worker (miner) as a pool reports it. Hashrates are in GH/s. */
+export interface WorkerStat {
+    name: string;
+    /** Average over the last hour where the pool gives it, else the current figure. */
+    ghs1h: number;
+    /** What the worker does right now (the pool's short average, a few minutes). */
+    ghsNow: number;
+}
+
+async function getJson(url: string, ms = 10000): Promise<unknown> {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), ms);
+    try {
+        const r = await fetch(url, { signal: ctl.signal, cache: "no-store", headers: { accept: "application/json" } });
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        return await r.json();
+    } finally {
+        clearTimeout(t);
+    }
+}
+
+/** ckpool writes hashrates as text such as "1.85T" or "965G"; numbers are taken as H/s. Returns H/s. */
+export function parseHashrate(v: unknown): number | null {
+    if (v == null) return null;
+    if (typeof v === "number") return Number.isFinite(v) ? v : null;
+    const m = String(v).trim().match(/^([\d.]+)\s*([KMGTPE]?)/i);
+    if (!m) return null;
+    const mult = ({ "": 1, K: 1e3, M: 1e6, G: 1e9, T: 1e12, P: 1e15, E: 1e18 } as Record<string, number>)[m[2].toUpperCase()];
+    const n = parseFloat(m[1]) * mult;
+    return Number.isFinite(n) ? n : null;
+}
+
+/** "bc1q….602" -> "602"; a worker with no name after the address stays as it is. */
+const workerName = (full: unknown) => {
+    const s = String(full ?? "");
+    return s.split(".").slice(1).join(".") || s;
+};
+
+/** The workers of one address on one pool, with their 1-hour hashrate in GH/s. Throws when the pool cannot be read. */
+export async function fetchWorkerStats(pool: string, addr: string): Promise<WorkerStat[]> {
+    const a = encodeURIComponent(addr);
+    if (pool === "at") {
+        const j = (await getJson(`https://w9hv08n3kh.execute-api.us-east-1.amazonaws.com/prod/api/v2/dashboard/${a}`)) as {
+            workers?: { name?: string; avgHashrate1h?: number | string; currentHashrate?: number | string }[];
+        };
+        return (j.workers ?? []).map((w) => ({
+            name: workerName(w.name),
+            ghs1h: (Number(w.avgHashrate1h ?? w.currentHashrate) || 0) / 1e9,
+            ghsNow: (Number(w.currentHashrate ?? w.avgHashrate1h) || 0) / 1e9,
+        }));
+    }
+    if (pool === "pp") {
+        const j = (await getJson(`https://public-pool.io:40557/api/client/${a}`)) as { workers?: { name?: string; hashRate?: number | string }[] };
+        return (j.workers ?? []).map((w) => ({ name: String(w.name ?? ""), ghs1h: (Number(w.hashRate) || 0) / 1e9, ghsNow: (Number(w.hashRate) || 0) / 1e9 }));
+    }
+    // every ckpool server (solo, desolo, frsolo, eusolo, stratum) shows the same account
+    const j = (await getJson(`https://solo.ckpool.org/users/${a}`)) as { worker?: { workername?: string; hashrate1hr?: unknown; hashrate5m?: unknown; hashrate1m?: unknown }[] };
+    return (j.worker ?? []).map((w) => ({
+        name: workerName(w.workername),
+        ghs1h: (parseHashrate(w.hashrate1hr ?? w.hashrate5m) ?? 0) / 1e9,
+        ghsNow: (parseHashrate(w.hashrate5m ?? w.hashrate1m ?? w.hashrate1hr) ?? 0) / 1e9,
+    }));
+}

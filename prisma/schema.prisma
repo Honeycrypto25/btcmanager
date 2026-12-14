@@ -1996,6 +1996,61 @@ model MiningPoint {
   @@index([userId, key, t])
 }
 
+/// Who owns a share of one worker (miner). key = "pool:address:worker"; the percentages of one worker add up to 100.
+model MiningOwner {
+  id      String @id @default(cuid())
+  userId  String
+  key     String
+  person  String
+  percent Float
+
+  @@unique([userId, key, person])
+  @@index([userId, key])
+}
+
+/// Work done by one worker in one hour: its 1-hour average hashrate in GH/s, sampled by the hourly cron.
+/// The sum of the samples is the worker's contribution since the first sample.
+model MiningWork {
+  id     String   @id @default(cuid())
+  userId String
+  key    String
+  hour   DateTime
+  ghs    Float
+  /// When the sample was taken (the live view adds the time since it).
+  at     DateTime @default(now())
+
+  @@unique([userId, key, hour])
+  @@index([userId, hour])
+}
+
+/// How a found block's reward is split between the people who own the miners, frozen when the block was recorded.
+model MiningSplit {
+  id           String   @id @default(cuid())
+  userId       String
+  address      String
+  blockFoundId String   @unique
+  rewardSats   Int?
+  createdAt    DateTime @default(now())
+  /// { rows: [{ person, work, sharePct, sats }], total }
+  data         Json
+}
+
+/// A read-only link to the Mining split page: the secret token is in the URL, the password (scrypt hash) is asked when the link is opened.
+model MiningShare {
+  id             String    @id @default(cuid())
+  userId         String
+  label          String?
+  token          String    @unique
+  /// "s1$<salt hex>$<hash hex>"
+  passwordHash   String
+  failedAttempts Int       @default(0)
+  lockedUntil    DateTime?
+  lastOpenedAt   DateTime?
+  createdAt      DateTime  @default(now())
+
+  @@index([userId])
+}
+
 /// One latency check of a solo-mining pool's stratum port, taken by the hourly Solana cron (server side).
 model MiningPoolPing {
   id   String   @id @default(cuid())
