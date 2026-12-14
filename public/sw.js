@@ -1,5 +1,5 @@
-const STATIC_CACHE = "btc-manager-static-v2";
-const RUNTIME_CACHE = "btc-manager-runtime-v2";
+const STATIC_CACHE = "btc-manager-static-v3";
+const RUNTIME_CACHE = "btc-manager-runtime-v3";
 const OFFLINE_URL = "/offline";
 
 self.addEventListener("install", (event) => {
@@ -51,21 +51,41 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(
-    caches.match(request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
+  // Files under /_next/static/ have a hash in their name and never change: cache first.
+  if (url.pathname.startsWith("/_next/static/")) {
+    event.respondWith(
+      caches.match(request).then((cachedResponse) => {
+        if (cachedResponse) {
+          return cachedResponse;
+        }
 
-      return caches.open(RUNTIME_CACHE).then((cache) =>
-        fetch(request).then((response) => {
+        return caches.open(RUNTIME_CACHE).then((cache) =>
+          fetch(request).then((response) => {
+            if (response.ok) {
+              cache.put(request, response.clone());
+            }
+
+            return response;
+          })
+        );
+      })
+    );
+    return;
+  }
+
+  // Everything else (for example /mining/mining.js, which keeps the same name when it changes) goes to the network
+  // first, so an installed app never keeps running an old copy. The cache is only the fallback when offline.
+  event.respondWith(
+    caches.open(RUNTIME_CACHE).then((cache) =>
+      fetch(request)
+        .then((response) => {
           if (response.ok && request.destination !== "document") {
             cache.put(request, response.clone());
           }
 
           return response;
         })
-      );
-    })
+        .catch(() => cache.match(request).then((cachedResponse) => cachedResponse || Response.error()))
+    )
   );
 });
