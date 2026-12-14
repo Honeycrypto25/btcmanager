@@ -172,3 +172,18 @@ export async function freezeSplit(userId: string, address: string, blockFoundId:
         // already frozen for this block
     }
 }
+
+/**
+ * The hourly samples of one worker for the last `days` days, as [hour (ms), TH/s] pairs, oldest first. Read only when somebody opens a
+ * miner on the page, so the database is not woken for it otherwise. Up to 30 days x 24 hours = 720 rows.
+ */
+export async function getWorkerHistory(userId: string, key: string, days = 30): Promise<[number, number][]> {
+    const d = Math.min(30, Math.max(1, Math.floor(days) || 30));
+    const since = new Date(Math.floor(Date.now() / 3600000) * 3600000 - d * 86400000);
+    const rows = await db.miningWork.findMany({
+        where: { userId, key, hour: { gte: since } },
+        orderBy: { hour: "asc" },
+        select: { hour: true, ghs: true },
+    });
+    return rows.map((r) => [r.hour.getTime(), r.ghs / 1000]);
+}

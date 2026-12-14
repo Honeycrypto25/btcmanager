@@ -12,7 +12,7 @@ export default function ShareShell({ token, unlocked }: { token: string; unlocke
     return (
         <main className="mx-auto max-w-[1180px] px-4 py-8">
             {/* a visitor refreshes every minute: the owner's page refreshes faster */}
-            <MiningSplit readOnly dataUrl={`/api/mining/share/${token}/data?live=1`} refreshMs={60000} onLocked={lock} />
+            <MiningSplit readOnly dataUrl={`/api/mining/share/${token}/data?live=1`} historyUrl={`/api/mining/share/${token}/history`} refreshMs={60000} onLocked={lock} />
         </main>
     );
 }

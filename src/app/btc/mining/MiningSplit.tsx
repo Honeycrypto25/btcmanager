@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Card, Button } from "@/components/ui/core";
 
 interface Owner {
@@ -189,9 +189,193 @@ function PersonCard({ r, color, moved, moveKey, miners, vals, ready, delay }: { 
 }
 
 /** Who owns which miner, and how a block reward would be split between the owners. */
+type Pts = [number, number][];
+const RANGES = [
+    { label: "24 h", hours: 24 },
+    { label: "7 d", hours: 168 },
+    { label: "30 d", hours: 720 },
+];
+const HOUR = 3600000;
+const fmtWhen = (t: number) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
+
+/** The history of one miner, read from the hourly samples only when the miner is opened. */
+function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Worker; color: (p: string) => string; historyUrl: string; pts: Pts | undefined; onLoaded: (key: string, pts: Pts) => void; onLocked?: () => void }) {
+    const [err, setErr] = useState<string | null>(null);
+    const [range, setRange] = useState(168);
+    const [hover, setHover] = useState<number | null>(null);
+    const [now] = useState(() => Date.now());
+
+    useEffect(() => {
+        if (pts) return; // opened before: the figures are already here
+        let cancelled = false;
+        (async () => {
+            try {
+                const r = await fetch(`${historyUrl}?key=${encodeURIComponent(w.key)}&days=30`, { cache: "no-store" });
+                if (r.status === 401 && onLocked) {
+                    if (!cancelled) onLocked();
+                    return;
+                }
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                const j = (await r.json()) as { points: Pts };
+                if (cancelled) return;
+                onLoaded(w.key, j.points);
+            } catch (e) {
+                if (!cancelled) setErr((e as Error).message);
+            }
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [w.key, historyUrl, pts, onLoaded, onLocked]);
+
+    const c0 = w.owners.length ? color(w.owners[0].person) : GREY;
+    const sumPct = w.owners.reduce((a, o) => a + o.percent, 0) || 100;
+    const owners = w.owners.length ? w.owners : [{ person: "Unassigned", percent: 100 }];
+
+    let body: React.ReactNode;
+    if (err) body = <p className="text-sm text-rose-400">Could not load the history ({err}).</p>;
+    else if (!pts) body = <p className="text-sm text-muted">Loading the history…</p>;
+    else if (pts.length === 0) body = <p className="text-sm text-muted">No hourly samples yet for this miner. They are saved every hour, so the history appears after the next one.</p>;
+    else {
+        const t1 = now;
+        const t0 = t1 - range * HOUR;
+        const inRange = pts.filter(([t]) => t >= t0);
+        const vals = inRange.map(([, v]) => v);
+        const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
+        const peak = vals.length ? Math.max(...vals) : 0;
+        const span = Math.max(1, Math.floor((Math.floor(now / HOUR) * HOUR - pts[0][0]) / HOUR) + 1);
+        const uptime = Math.min(100, (pts.filter(([, v]) => v > 0).length / span) * 100);
+        const d = new Date(now);
+        const weekStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * 86400000;
+        const sum = (a: number, b: number) => pts.filter(([t]) => t >= a && t < b).reduce((x, [, v]) => x + v, 0);
+        const thisWeek = sum(weekStart, Infinity);
+        const lastWeek = sum(weekStart - 7 * 86400000, weekStart);
+
+        const W = 640, H = 150, TOP = 10, BOT = 128;
+        const max = Math.max(peak, 0.1) * 1.12;
+        const X = (t: number) => ((t - t0) / (t1 - t0)) * W;
+        const Y = (v: number) => BOT - (v / max) * (BOT - TOP);
+        const runs: Pts[] = [];
+        for (const p of inRange) {
+            const last = runs[runs.length - 1];
+            if (last && p[0] - last[last.length - 1][0] <= 3 * HOUR) last.push(p);
+            else runs.push([p]);
+        }
+        const line = (r: Pts) => r.map(([t, v], i) => `${i ? "L" : "M"}${X(t).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+        const hp = hover != null ? inRange[hover] : null;
+        const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
+            if (!inRange.length) return;
+            const box = e.currentTarget.getBoundingClientRect();
+            const x = ((e.clientX - box.left) / (box.width || W)) * W;
+            let best = 0;
+            for (let i = 1; i < inRange.length; i++) if (Math.abs(X(inRange[i][0]) - x) < Math.abs(X(inRange[best][0]) - x)) best = i;
+            setHover(best);
+        };
+        const stat = (label: string, value: string, unit?: string) => (
+            <div className="rounded-[11px] border border-border bg-background/40 px-3 py-2">
+                <div className="text-[11px] uppercase tracking-wider text-muted">{label}</div>
+                <div className="mt-0.5 font-mono text-[15px] font-medium text-foreground">
+                    {value}
+                    {unit && <span className="ml-1 text-xs font-normal text-muted">{unit}</span>}
+                </div>
+            </div>
+        );
+        body = (
+            <>
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                    {stat("Average", vals.length ? fmtTh(avg) : "–", "TH/s")}
+                    {stat("Peak", vals.length ? fmtTh(peak) : "–", "TH/s")}
+                    {stat("Uptime 30 d", `${uptime.toFixed(1)}%`)}
+                    {stat("This week", fmtWork(thisWeek), "TH/s·h")}
+                    {stat("Last week", fmtWork(lastWeek), "TH/s·h")}
+                    {stat("Total work", fmtWork(w.work), "TH/s·h")}
+                </div>
+                <div className="mt-3 flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted">Hashrate, hourly samples</span>
+                    <div className="flex gap-1">
+                        {RANGES.map((r) => (
+                            <button
+                                key={r.hours}
+                                className={`rounded-full border px-2.5 py-0.5 text-xs transition ${range === r.hours ? "border-primary bg-primary/15 text-primary-strong" : "border-border text-muted hover:text-foreground"}`}
+                                onClick={() => {
+                                    setRange(r.hours);
+                                    setHover(null);
+                                }}
+                            >
+                                {r.label}
+                            </button>
+                        ))}
+                    </div>
+                </div>
+                <div className="relative mt-1.5">
+                    {hp && (
+                        <div
+                            className="pointer-events-none absolute z-10 -translate-x-1/2 rounded-lg border border-border-strong bg-surface px-2 py-1 text-xs text-foreground shadow-lg"
+                            style={{ left: `${Math.min(88, Math.max(12, (X(hp[0]) / W) * 100))}%`, top: 0 }}
+                            data-testid="miner-tip"
+                        >
+                            {fmtWhen(hp[0])} · <b className="font-mono">{fmtTh(hp[1])}</b> TH/s
+                        </div>
+                    )}
+                    <svg viewBox={`0 0 ${W} ${H}`} className="block h-[150px] w-full" role="img" aria-label={`Hashrate of ${w.name}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+                        <line x1="0" x2={W} y1={BOT} y2={BOT} stroke="currentColor" strokeOpacity=".12" />
+                        <line x1="0" x2={W} y1={Y(max / 1.12 / 2)} y2={Y(max / 1.12 / 2)} stroke="currentColor" strokeOpacity=".06" strokeDasharray="3 5" />
+                        {runs.map((r, i) =>
+                            r.length === 1 ? (
+                                <circle key={i} cx={X(r[0][0])} cy={Y(r[0][1])} r="2.5" fill={c0} />
+                            ) : (
+                                <g key={i}>
+                                    <path d={`${line(r)} L${X(r[r.length - 1][0]).toFixed(1)},${BOT} L${X(r[0][0]).toFixed(1)},${BOT} Z`} fill={c0} fillOpacity=".16" />
+                                    <path d={line(r)} fill="none" stroke={c0} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                                </g>
+                            ),
+                        )}
+                        {hp && (
+                            <g>
+                                <line x1={X(hp[0])} x2={X(hp[0])} y1={TOP} y2={BOT} stroke="currentColor" strokeOpacity=".25" />
+                                <circle cx={X(hp[0])} cy={Y(hp[1])} r="4" fill={c0} stroke="#0b0b0a" strokeWidth="1.5" />
+                            </g>
+                        )}
+                        <text x="0" y={H - 3} fontSize="11" fill="currentColor" fillOpacity=".55">{fmtWhen(t0)}</text>
+                        <text x={W} y={H - 3} fontSize="11" fill="currentColor" fillOpacity=".55" textAnchor="end">now</text>
+                    </svg>
+                    {inRange.length === 0 && <p className="mt-1 text-xs text-muted">No samples in this period.</p>}
+                </div>
+            </>
+        );
+    }
+
+    return (
+        <div className="ms-rise mt-3 border-t border-border pt-3" data-testid="miner-panel">
+            {body}
+            <div className="mt-4">
+                <div className="mb-1.5 text-xs text-muted">Who gets this miner&apos;s work</div>
+                <div className="space-y-1.5">
+                    {owners.map((o) => {
+                        const pct = (o.percent / sumPct) * 100;
+                        const c = color(o.person);
+                        return (
+                            <div key={o.person} className="flex items-center gap-2.5 text-xs">
+                                <span className="w-24 shrink-0 truncate font-medium" style={{ color: c }}>{o.person}</span>
+                                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/[0.06]">
+                                    <div className="h-full rounded-full" style={{ width: `${pct}%`, background: c }} />
+                                </div>
+                                <span className="w-32 shrink-0 text-right font-mono text-muted">
+                                    {fmtWork((w.work * pct) / 100)} TH/s·h · {pct.toFixed(0)}%
+                                </span>
+                            </div>
+                        );
+                    })}
+                </div>
+            </div>
+        </div>
+    );
+}
+
 export default function MiningSplit({
     refreshMs = 30000,
     dataUrl = "/api/mining/split?live=1",
+    historyUrl = "/api/mining/split/history",
     readOnly = false,
     onLocked,
     actions,
@@ -199,6 +383,8 @@ export default function MiningSplit({
     refreshMs?: number;
     /** Where the figures come from. A share link reads its own, read-only route. */
     dataUrl?: string;
+    /** Where the hourly history of one miner comes from (opened with a click on the miner). */
+    historyUrl?: string;
     /** No editing of owners, whatever the server says. */
     readOnly?: boolean;
     /** Called when the server says the access ended (share link: the cookie expired or the link was changed). */
@@ -211,6 +397,16 @@ export default function MiningSplit({
     const dataRef = useRef<Payload | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [draft, setDraft] = useState<Draft | null>(null);
+    const [openKeys, setOpenKeys] = useState<Set<string>>(new Set()); // miners whose statistics are open
+    const [histCache, setHistCache] = useState<Record<string, Pts>>({}); // a miner opened again does not read the database again
+    const onLoaded = useCallback((k: string, p: Pts) => setHistCache((c) => ({ ...c, [k]: p })), []);
+    const toggleOpen = (k: string) =>
+        setOpenKeys((o) => {
+            const n = new Set(o);
+            if (n.has(k)) n.delete(k);
+            else n.add(k);
+            return n;
+        });
     const [msg, setMsg] = useState<string | null>(null);
     const [busy, setBusy] = useState(false);
     const [hist, setHist] = useState<Record<string, number[]>>({}); // hashrate of each person over the refreshes, for the small trend lines
@@ -383,7 +579,23 @@ export default function MiningSplit({
                             <div className="grid gap-2.5">
                                 {a.workers.map((w, wi) => (
                                     <div key={w.key} className="ms-rise rounded-[14px] border border-border bg-surface-strong px-3.5 py-3 transition hover:border-border-strong" style={vars({ "--d": `${wi * 0.06}s` })}>
-                                        <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
+                                        <div
+                                            role="button"
+                                            tabIndex={0}
+                                            aria-expanded={openKeys.has(w.key)}
+                                            aria-label={`${w.name}: ${openKeys.has(w.key) ? "hide" : "show"} statistics`}
+                                            className="flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-2.5"
+                                            onClick={() => toggleOpen(w.key)}
+                                            onKeyDown={(e) => {
+                                                if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
+                                                    e.preventDefault();
+                                                    toggleOpen(w.key);
+                                                }
+                                            }}
+                                        >
+                                            <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0 text-muted transition-transform duration-200" style={{ transform: openKeys.has(w.key) ? "rotate(90deg)" : "none" }} aria-hidden="true">
+                                                <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                                            </svg>
                                             <span className={`h-[9px] w-[9px] shrink-0 rounded-full ${w.ths > 0 ? "bg-accent ms-dot-on" : "bg-faint"}`} />
                                             <div className="flex min-w-[9.5rem] items-center gap-2.5">
                                                 <b className="text-sm font-semibold text-foreground">{w.name}</b>
@@ -423,7 +635,14 @@ export default function MiningSplit({
                                                 )}
                                             </div>
                                             {canEdit && draft?.key !== w.key && (
-                                                <Button variant="ghost" size="sm" onClick={() => setDraft({ key: w.key, rows: w.owners.length ? w.owners.map((o) => ({ person: o.person, percent: String(o.percent) })) : [{ person: "", percent: "100" }] })}>
+                                                <Button
+                                                    variant="ghost"
+                                                    size="sm"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        setDraft({ key: w.key, rows: w.owners.length ? w.owners.map((o) => ({ person: o.person, percent: String(o.percent) })) : [{ person: "", percent: "100" }] });
+                                                    }}
+                                                >
                                                     Edit
                                                 </Button>
                                             )}
@@ -464,6 +683,7 @@ export default function MiningSplit({
                                                 </div>
                                             </div>
                                         )}
+                                        {openKeys.has(w.key) && <MinerPanel w={w} color={col} historyUrl={historyUrl} pts={histCache[w.key]} onLoaded={onLoaded} onLocked={onLocked} />}
                                     </div>
                                 ))}
                             </div>
