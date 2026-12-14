@@ -249,8 +249,11 @@ function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Work
         const vals = inRange.map(([, v]) => v);
         const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : 0;
         const peak = vals.length ? Math.max(...vals) : 0;
-        const span = Math.max(1, Math.floor((Math.floor(now / HOUR) * HOUR - pts[0][0]) / HOUR) + 1);
-        const uptime = Math.min(100, (pts.filter(([, v]) => v > 0).length / span) * 100);
+        // the current hour is left out: its sample may simply not have been taken yet
+        const lastFull = Math.floor(now / HOUR) * HOUR - HOUR;
+        const done = pts.filter(([t]) => t <= lastFull);
+        const span = Math.max(1, Math.floor((lastFull - pts[0][0]) / HOUR) + 1);
+        const uptime = done.length ? Math.min(100, (done.filter(([, v]) => v > 0).length / span) * 100) : 100;
         const d = new Date(now);
         const weekStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * 86400000;
         const sum = (a: number, b: number) => pts.filter(([t]) => t >= a && t < b).reduce((x, [, v]) => x + v, 0);

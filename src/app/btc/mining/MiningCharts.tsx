@@ -212,11 +212,12 @@ export function EvolutionCard({ hist, color }: { hist: AddrHist; color: (p: stri
                 </g>
             );
         });
-        const labels = Array.from({ length: ticks }, (_, k) => {
-            const i = Math.round((k / (ticks - 1)) * (keep - 1));
+        // with few points several ticks would land on the same hour: one label per distinct hour
+        const tickIdx = [...new Set(Array.from({ length: ticks }, (_, k) => Math.round((k / (ticks - 1)) * (keep - 1))))];
+        const labels = tickIdx.map((i, k) => {
             const d = new Date(times[i]);
             const lab = range <= 1 ? d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" }) : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: "Europe/London" });
-            return <text key={`t${k}`} x={X(i)} y={Hh - 8} textAnchor={k === 0 ? "start" : k === ticks - 1 ? "end" : "middle"} fontSize="11" fill="currentColor" className="text-muted">{lab}</text>;
+            return <text key={`t${i}`} x={X(i)} y={Hh - 8} textAnchor={k === 0 ? "start" : k === tickIdx.length - 1 ? "end" : "middle"} fontSize="11" fill="currentColor" className="text-muted">{lab}</text>;
         });
         const onMove = (e: React.PointerEvent<SVGSVGElement>) => {
             const box = e.currentTarget.getBoundingClientRect();

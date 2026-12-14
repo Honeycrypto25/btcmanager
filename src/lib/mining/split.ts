@@ -216,6 +216,8 @@ export async function getAddressHistory(userId: string, days = 84): Promise<Addr
         db.miningWork.groupBy({ by: ["key"], where: { userId, hour: { lt: new Date(start) } }, _sum: { ghs: true } }),
         db.miningOwner.findMany({ where: { userId } }),
     ]);
+    // the current hour only counts once somebody has been sampled in it: before that it is "not taken yet", not zero hashrate
+    const nEff = rows.some((r) => r.hour.getTime() >= nowH) ? n : n - 1;
     const owners: Record<string, Owner[]> = {};
     for (const o of ownerRows) (owners[o.key] ??= []).push({ person: o.person, percent: o.percent });
     /** How a worker's work is split between people: its owners by percent, or everything to "Unassigned". */
@@ -249,12 +251,12 @@ export async function getAddressHistory(userId: string, days = 84): Promise<Addr
         // skip the empty hours before the first sample
         const baseTotal = Object.values(base).reduce((a, b) => a + b, 0);
         let from = 0;
-        if (baseTotal <= 0) while (from < n && persons.every((p) => ths[p][from] === 0)) from++;
-        if (from >= n) continue;
+        if (baseTotal <= 0) while (from < nEff && persons.every((p) => ths[p][from] === 0)) from++;
+        if (from >= nEff) continue;
         const cum: Record<string, number> = Object.fromEntries(persons.map((p) => [p, base[p] ?? 0]));
         const outThs: Record<string, number[]> = Object.fromEntries(persons.map((p) => [p, [] as number[]]));
         const outShare: Record<string, number[]> = Object.fromEntries(persons.map((p) => [p, [] as number[]]));
-        for (let i = from; i < n; i++) {
+        for (let i = from; i < nEff; i++) {
             let tot = 0;
             for (const p of persons) {
                 cum[p] += ths[p][i];
