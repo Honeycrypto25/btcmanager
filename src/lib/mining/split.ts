@@ -180,7 +180,7 @@ export async function freezeSplit(userId: string, address: string, blockFoundId:
  * miner on the page, so the database is not woken for it otherwise. Up to 30 days x 24 hours = 720 rows.
  */
 export async function getWorkerHistory(userId: string, key: string, days = 30): Promise<[number, number][]> {
-    const d = Math.min(30, Math.max(1, Math.floor(days) || 30));
+    const d = Math.min(120, Math.max(1, Math.floor(days) || 30));
     const since = new Date(Math.floor(Date.now() / 3600000) * 3600000 - d * 86400000);
     const rows = await db.miningWork.findMany({
         where: { userId, key, hour: { gte: since } },

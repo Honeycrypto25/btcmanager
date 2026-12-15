@@ -38,7 +38,7 @@ const fmtTh = (v: number) => (v > 0 ? v.toFixed(2) : "–");
 
 type Draft = { key: string; rows: { person: string; percent: string }[] };
 
-const PALETTE = ["#d6a24c", "#52c98a", "#6aa9ff", "#b58cff", "#ff7a9c", "#4fd1c5", "#f0a35e"];
+const PALETTE = ["#d6a24c", "#52c98a", "#6aa9ff", "#b58cff", "#ff7a9c", "#4fd1c5", "#f0a35e", "#c8d65a", "#e2735c", "#9aa6ff"];
 const GREY = "#7d7b72";
 const REDUCED = () => typeof window !== "undefined" && !!window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
 
@@ -132,7 +132,7 @@ function Donut({ rows, color, ths, ready }: { rows: { person: string; sharePct: 
     );
 }
 
-const MINER_PALETTE = ["#7fd1e8", "#ff9f80", "#b4e05a", "#a99cff", "#f2d48b", "#ff8fc0"];
+const MINER_PALETTE = ["#7fd1e8", "#ff9f80", "#b4e05a", "#a99cff", "#f2d48b", "#ff8fc0", "#5fd3a5", "#e08fff", "#ffc857", "#8fb8ff"];
 
 /** The second ring: how much each miner produces right now, whoever owns it (no ownership percentages). */
 function MinerDonut({ miners, ready }: { miners: { key: string; name: string; ths: number }[]; ready: boolean }) {
@@ -196,6 +196,58 @@ function Kpi({ label, unit, children }: { label: string; unit: string; children:
     );
 }
 
+/** The overall split as a plain table: one row per person, with a total row. */
+function OverallTable({ rows, total, ths, color, minersOf }: { rows: PersonRow[]; total: number; ths: number; color: (p: string) => string; minersOf: (p: string) => number }) {
+    return (
+        <div className="overflow-x-auto rounded-[14px] border border-border bg-surface-strong" data-testid="overall-table">
+            <table className="w-full min-w-[420px] border-collapse text-xs">
+                <caption className="px-3.5 pb-1 pt-3 text-left text-[13px] font-semibold text-foreground">Overall split</caption>
+                <thead>
+                    <tr className="text-left text-[11px] uppercase tracking-widest text-muted">
+                        <th className="px-3.5 py-2 font-medium">Person</th>
+                        <th className="px-2 py-2 text-right font-medium">Miners</th>
+                        <th className="px-2 py-2 text-right font-medium">TH/s now</th>
+                        <th className="px-2 py-2 text-right font-medium">Work (TH/s·h)</th>
+                        <th className="px-3.5 py-2 text-right font-medium">Share</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map((r) => (
+                        <tr key={r.person} className="border-t border-border" data-testid="overall-row">
+                            <td className="px-3.5 py-2">
+                                <span className="inline-flex items-center gap-2 text-foreground">
+                                    <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: color(r.person) }} />
+                                    {r.person}
+                                </span>
+                            </td>
+                            <td className="px-2 py-2 text-right tabular-nums text-muted">{minersOf(r.person)}</td>
+                            <td className="px-2 py-2 text-right tabular-nums text-foreground">{fmtTh(r.ths)}</td>
+                            <td className="px-2 py-2 text-right tabular-nums text-foreground">{fmtWork(r.work)}</td>
+                            <td className="px-3.5 py-2 text-right">
+                                <div className="ml-auto flex items-center justify-end gap-2">
+                                    <span className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-white/5 sm:block">
+                                        <span className="block h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, r.sharePct))}%`, background: color(r.person) }} />
+                                    </span>
+                                    <b className="w-14 text-right font-semibold tabular-nums text-foreground">{r.sharePct.toFixed(2)}%</b>
+                                </div>
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+                <tfoot>
+                    <tr className="border-t border-border-strong text-muted" data-testid="overall-total">
+                        <td className="px-3.5 py-2 font-medium">Total</td>
+                        <td className="px-2 py-2" />
+                        <td className="px-2 py-2 text-right tabular-nums">{fmtTh(ths)}</td>
+                        <td className="px-2 py-2 text-right tabular-nums">{fmtWork(total)}</td>
+                        <td className="px-3.5 py-2 text-right font-semibold tabular-nums">100%</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    );
+}
+
 function PersonCard({ r, color, moved, moveKey, miners, vals, ready, delay }: { r: PersonRow; color: string; moved: number; moveKey: string; miners: number; vals: number[]; ready: boolean; delay: number }) {
     const un = r.person === "Unassigned";
     return (
@@ -248,12 +300,113 @@ function PersonCard({ r, color, moved, moveKey, miners, vals, ready, delay }: { 
 
 /** Who owns which miner, and how a block reward would be split between the owners. */
 type Pts = [number, number][];
+const HOUR = 3600000;
+/* ------------------------------------------------------------------ averages with a trend arrow */
+
+const DAY_MS = 86400000;
+interface TrendStat {
+    cur: number | null;
+    /** Change against the period before, in percent; null when there is no comparable earlier period yet. */
+    pct: number | null;
+}
+interface AvgStats {
+    d7: TrendStat;
+    d30: TrendStat;
+    all: TrendStat;
+}
+
+/** Mean of the samples with from <= time < to; null when fewer than `min` samples fall in that span. */
+function meanIn(pts: Pts, from: number, to: number, min: number): number | null {
+    let sum = 0;
+    let n = 0;
+    for (const [t, v] of pts) {
+        if (t >= from && t < to) {
+            sum += v;
+            n++;
+        }
+    }
+    return n >= min ? sum / n : null;
+}
+const changePct = (cur: number | null, prev: number | null): number | null => (cur === null || prev === null || !(prev > 0) ? null : ((cur - prev) / prev) * 100);
+
+/**
+ * Average hashrate over the last 7 days, the last 30 days and the whole history, each with its change against the period before.
+ * An earlier period is only compared when at least half of its hourly samples exist, so a young miner shows no arrow instead of a wrong one.
+ * The overall average is compared with the last 7 days, once there are two weeks of history.
+ */
+function avgStats(pts: Pts, now: number): AvgStats | null {
+    if (!pts.length) return null;
+    const first = pts[0][0];
+    const cur7 = meanIn(pts, now - 7 * DAY_MS, now + 1, 1);
+    const cur30 = meanIn(pts, now - 30 * DAY_MS, now + 1, 1);
+    const all = meanIn(pts, 0, now + 1, 1);
+    return {
+        d7: { cur: cur7, pct: changePct(cur7, meanIn(pts, now - 14 * DAY_MS, now - 7 * DAY_MS, 84)) },
+        d30: { cur: cur30, pct: changePct(cur30, meanIn(pts, now - 60 * DAY_MS, now - 30 * DAY_MS, 360)) },
+        all: { cur: all, pct: first <= now - 14 * DAY_MS ? changePct(cur7, all) : null },
+    };
+}
+
+function Delta({ pct }: { pct: number }) {
+    const flat = Math.abs(pct) < 0.5;
+    const up = pct > 0;
+    const text = Math.abs(pct) >= 10 ? Math.abs(pct).toFixed(0) : Math.abs(pct).toFixed(1);
+    return (
+        <span
+            data-testid="avg-delta"
+            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold tabular-nums ${flat ? "bg-white/5 text-muted" : up ? "bg-emerald-500/10 text-emerald-400" : "bg-rose-500/10 text-rose-400"}`}
+        >
+            {flat ? "≈" : up ? "▲" : "▼"} {flat ? "0" : text}%
+        </span>
+    );
+}
+
+/** The three average tiles: last 7 days, last 30 days and overall, each with an arrow against the period before. */
+function AvgTiles({ s }: { s: AvgStats | null }) {
+    const tile = (label: string, st: TrendStat, withArrow: string, without: string) => (
+        <div className="rounded-[11px] border border-border bg-background/40 px-3 py-2" data-testid="avg-tile">
+            <div className="text-[11px] uppercase tracking-wider text-muted">{label}</div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+                <span className="font-mono text-[15px] font-medium text-foreground">
+                    {st.cur === null || !(st.cur > 0) ? "–" : st.cur.toFixed(2)}
+                    <span className="ml-1 text-xs font-normal text-muted">TH/s</span>
+                </span>
+                {st.pct !== null && <Delta pct={st.pct} />}
+            </div>
+            <div className="mt-0.5 text-[11px] text-muted">{st.pct !== null ? withArrow : without}</div>
+        </div>
+    );
+    return (
+        <div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {tile("Average 7 d", s?.d7 ?? { cur: null, pct: null }, "vs the 7 days before", "no earlier week to compare yet")}
+                {tile("Average 30 d", s?.d30 ?? { cur: null, pct: null }, "vs the 30 days before", "no earlier month to compare yet")}
+                {tile("Average overall", s?.all ?? { cur: null, pct: null }, "last 7 d vs overall", "since the first sample")}
+            </div>
+            <p className="mt-1.5 text-[11px] text-muted">Every hourly sample counts, including the hours the miner was off.</p>
+        </div>
+    );
+}
+
+/** The same averages for all the miners of an address together, from the hour by hour history of the address. */
+function AllMinersStats({ hist }: { hist: AddrHist }) {
+    const [now] = useState(() => Date.now());
+    const n = hist.persons.length ? (hist.ths[hist.persons[0]]?.length ?? 0) : 0;
+    const pts: Pts = Array.from({ length: n }, (_, i) => [hist.t0 + i * HOUR, hist.persons.reduce((a, p) => a + (hist.ths[p]?.[i] ?? 0), 0)]);
+    return (
+        <div className="mb-5" data-testid="all-miners-stats">
+            <h3 className="mb-2.5 text-[15px] font-semibold text-foreground">All miners together</h3>
+            <AvgTiles s={avgStats(pts, now)} />
+        </div>
+    );
+}
+
+
 const RANGES = [
     { label: "24 h", hours: 24 },
     { label: "7 d", hours: 168 },
     { label: "30 d", hours: 720 },
 ];
-const HOUR = 3600000;
 const fmtWhen = (t: number) => new Date(t).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/London" });
 
 /** The history of one miner, read from the hourly samples only when the miner is opened. */
@@ -268,7 +421,7 @@ function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Work
         let cancelled = false;
         (async () => {
             try {
-                const r = await fetch(`${historyUrl}?key=${encodeURIComponent(w.key)}&days=30`, { cache: "no-store" });
+                const r = await fetch(`${historyUrl}?key=${encodeURIComponent(w.key)}&days=120`, { cache: "no-store" });
                 if (r.status === 401 && onLocked) {
                     if (!cancelled) onLocked();
                     return;
@@ -303,8 +456,8 @@ function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Work
         const peak = vals.length ? Math.max(...vals) : 0;
         // the current hour is left out: its sample may simply not have been taken yet
         const lastFull = Math.floor(now / HOUR) * HOUR - HOUR;
-        const done = pts.filter(([t]) => t <= lastFull);
-        const span = Math.max(1, Math.floor((lastFull - pts[0][0]) / HOUR) + 1);
+        const done = pts.filter(([t]) => t <= lastFull && t >= lastFull - 719 * HOUR);
+        const span = Math.max(1, Math.floor((lastFull - (done.length ? done[0][0] : lastFull)) / HOUR) + 1);
         const uptime = done.length ? Math.min(100, (done.filter(([, v]) => v > 0).length / span) * 100) : 100;
         const d = new Date(now);
         const weekStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - ((d.getUTCDay() + 6) % 7) * 86400000;
@@ -350,6 +503,9 @@ function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Work
                     {stat("This week", fmtWork(thisWeek), "TH/s·h")}
                     {stat("Last week", fmtWork(lastWeek), "TH/s·h")}
                     {stat("Total work", fmtWork(w.work), "TH/s·h")}
+                </div>
+                <div className="mt-2" data-testid="miner-averages">
+                    <AvgTiles s={avgStats(pts, now)} />
                 </div>
                 <div className="mt-3 flex items-center justify-between gap-2">
                     <span className="text-xs text-muted">Hashrate, hourly samples</span>
@@ -650,16 +806,29 @@ export default function MiningSplit({
                             </div>
                         </div>
 
-                        <div className="grid gap-6 px-5 py-5 lg:grid-cols-[auto_1fr]">
-                            <div className="flex flex-wrap items-start justify-center gap-x-8 gap-y-6">
-                                <div>
-                                    <Donut rows={people} color={col} ths={a.ths} ready={ready} />
-                                    <p className="mt-2 text-center text-[11px] uppercase tracking-widest text-muted">Who owns the work</p>
+                        <div className="space-y-6 px-5 py-5">
+                            <div className="flex flex-wrap items-start gap-x-10 gap-y-6">
+                                <div className="flex flex-wrap items-start justify-center gap-x-8 gap-y-6">
+                                    <div>
+                                        <Donut rows={people} color={col} ths={a.ths} ready={ready} />
+                                        <p className="mt-2 text-center text-[11px] uppercase tracking-widest text-muted">Who owns the work</p>
+                                    </div>
+                                    <div>
+                                        <MinerDonut miners={a.workers.map((w) => ({ key: w.key, name: w.name, ths: w.ths }))} ready={ready} />
+                                        <p className="mt-2 text-center text-[11px] uppercase tracking-widest text-muted">What each miner produces</p>
+                                    </div>
                                 </div>
-                                <div>
-                                    <MinerDonut miners={a.workers.map((w) => ({ key: w.key, name: w.name, ths: w.ths }))} ready={ready} />
-                                    <p className="mt-2 text-center text-[11px] uppercase tracking-widest text-muted">What each miner produces</p>
-                                </div>
+                                {people.length > 0 && (
+                                    <div className="min-w-[300px] flex-1 self-center">
+                                        <OverallTable
+                                            rows={people}
+                                            total={a.total}
+                                            ths={a.ths}
+                                            color={col}
+                                            minersOf={(p) => a.workers.filter((w) => (p === "Unassigned" ? w.owners.length === 0 : w.owners.some((o) => o.person === p))).length}
+                                        />
+                                    </div>
+                                )}
                             </div>
                             <div>
                                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
@@ -669,7 +838,7 @@ export default function MiningSplit({
                                 {people.length === 0 ? (
                                     <p className="text-xs text-muted">Waiting for the first samples.</p>
                                 ) : (
-                                    <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-3">
+                                    <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3" data-testid="person-cards">
                                         {people.map((r, i) => (
                                             <PersonCard key={r.person} r={r} color={col(r.person)} moved={moved(a.address, r.person)} moveKey={data.asOf} miners={a.workers.filter((w) => (r.person === "Unassigned" ? w.owners.length === 0 : w.owners.some((o) => o.person === r.person))).length} vals={hist[`${a.address}|${r.person}`] ?? []} ready={ready} delay={i * 0.07} />
                                         ))}
@@ -684,6 +853,7 @@ export default function MiningSplit({
                         {addrHist[a.address] && <WeeklyCard hist={addrHist[a.address]} color={col} />}
 
                         <div className="px-5 pb-5">
+                            {addrHist[a.address] && <AllMinersStats hist={addrHist[a.address]} />}
                             <h3 className="mb-3 mt-1.5 text-[15px] font-semibold text-foreground">Miners</h3>
                             <div className="grid gap-2.5">
                                 {a.workers.map((w, wi) => (
