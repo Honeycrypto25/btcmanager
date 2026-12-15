@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState, type CSSProperties } from "react";
+import { useId, useState, useSyncExternalStore, type CSSProperties } from "react";
 
 /** The three picture sections of the Mining split page: where the work goes, how the shares changed, and the weekly totals. */
 
@@ -67,9 +67,23 @@ function Seg<T extends string | number>({ label, value, options, onChange }: { l
 
 /* ------------------------------------------------------------------ where the work goes */
 
+/** True on phone-sized screens, so the flow can be redrawn compact instead of just shrunk. */
+function useNarrow(px: number): boolean {
+    return useSyncExternalStore(
+        (cb) => {
+            const mq = window.matchMedia(`(max-width: ${px}px)`);
+            mq.addEventListener("change", cb);
+            return () => mq.removeEventListener("change", cb);
+        },
+        () => window.matchMedia(`(max-width: ${px}px)`).matches,
+        () => false,
+    );
+}
+
 export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[]; color: (p: string) => string; poolLabel: (p: string) => string }) {
     const [hl, setHl] = useState<{ w?: number; p?: string } | null>(null);
-    const [mode, setMode] = useState<"work" | "now">("work");
+    const [mode, setMode] = useState<"work" | "now">("now");
+    const narrow = useNarrow(560);
     const uid = useId().replace(/:/g, "");
     const val = (w: FlowWorker) => (mode === "work" ? w.work : w.ths);
 
@@ -82,7 +96,7 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
     const total = links.reduce((a, l) => a + l.v, 0) || 1;
     const people = [...new Set(links.map((l) => l.person))].map((p) => ({ p, v: links.filter((l) => l.person === p).reduce((a, l) => a + l.v, 0) })).sort((a, b) => b.v - a.v);
     const left = workers.map((w, i) => ({ i, v: val(w) })).sort((a, b) => b.v - a.v);
-    const PAD = 14, GAP = 16, MINH = 30, HB = 300;
+    const PAD = 14, GAP = narrow ? 12 : 16, MINH = narrow ? 34 : 30, HB = narrow ? 280 : 300;
     const avail = HB - PAD * 2 - GAP * (Math.max(left.length, people.length) - 1);
     const sc = Math.max(0.2, avail / total);
     const lay = <T extends { v: number }>(arr: T[]) => {
@@ -97,7 +111,9 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
     const L = lay(left);
     const R = lay(people);
     const H = Math.max(...[L, R].map((a) => (a.length ? a[a.length - 1].y + a[a.length - 1].h + PAD : 0)), 200);
-    const x0 = 212, x1 = 688, mx = (x0 + x1) / 2;
+    const VW = narrow ? 330 : 900;
+    const x0 = narrow ? 100 : 212, x1 = narrow ? 250 : 688, mx = (x0 + x1) / 2;
+    const fs1 = narrow ? 13 : 12.5, fs2 = narrow ? 11.5 : 11;
     const maxT = Math.max(...workers.map((w) => w.ths), 0.001);
     const offL = new Map<number, number>();
     const offR = new Map<string, number>();
@@ -149,7 +165,7 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
             }
             delay={0.1}
         >
-            <svg viewBox={`0 0 900 ${H}`} className="block h-auto w-full overflow-visible text-foreground" role="img" aria-label="Flow of work from miners to people" onMouseLeave={() => setHl(null)}>
+            <svg viewBox={`0 0 ${VW} ${H}`} className="block h-auto w-full overflow-visible text-foreground" role="img" aria-label="Flow of work from miners to people" onMouseLeave={() => setHl(null)}>
                 <defs>
                     {people.map((n, i) => (
                         <linearGradient key={n.p} id={`${uid}-${i}`} gradientUnits="userSpaceOnUse" x1={x0} y1="0" x2={x1} y2="0">
@@ -165,16 +181,16 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
                     return (
                         <g key={`l${l.i}`} className="cursor-pointer" data-testid="flow-miner" onMouseEnter={() => setHl({ w: l.i })}>
                             <rect x={x0 - 12} y={l.y} width={12} height={l.h} rx={4} fill="#c9c6ba" opacity={0.85} />
-                            <text x={x0 - 22} y={l.y + l.h / 2 - 3} textAnchor="end" fontSize="12.5" fontWeight={600} fill="currentColor">{w.name}</text>
-                            <text className="text-muted" x={x0 - 22} y={l.y + l.h / 2 + 12} textAnchor="end" fontSize="11" fill="currentColor">{poolLabel(w.pool)} · {w.ths.toFixed(2)} TH/s</text>
+                            <text x={x0 - 22} y={l.y + l.h / 2 - 3} textAnchor="end" fontSize={fs1} fontWeight={600} fill="currentColor">{w.name}</text>
+                            <text className="text-muted" x={x0 - 22} y={l.y + l.h / 2 + 12} textAnchor="end" fontSize={fs2} fill="currentColor">{narrow ? "" : `${poolLabel(w.pool)} · `}{w.ths.toFixed(2)} TH/s</text>
                         </g>
                     );
                 })}
                 {R.map((r) => (
                     <g key={`p${r.p}`} className="cursor-pointer" data-testid="flow-person" onMouseEnter={() => setHl({ p: r.p })}>
                         <rect x={x1} y={r.y} width={12} height={r.h} rx={4} fill={color(r.p)} />
-                        <text x={x1 + 22} y={r.y + r.h / 2 - 3} fontSize="12.5" fontWeight={600} fill="currentColor">{r.p}</text>
-                        <text className="text-muted" x={x1 + 22} y={r.y + r.h / 2 + 12} fontSize="11" fill="currentColor">{((r.v / total) * 100).toFixed(1)}% of the {mode === "work" ? "work" : "hashrate"}</text>
+                        <text x={x1 + 22} y={r.y + r.h / 2 - 3} fontSize={fs1} fontWeight={600} fill="currentColor">{r.p}</text>
+                        <text className="text-muted" x={x1 + 22} y={r.y + r.h / 2 + 12} fontSize={fs2} fill="currentColor">{((r.v / total) * 100).toFixed(1)}%{narrow ? "" : ` of the ${mode === "work" ? "work" : "hashrate"}`}</text>
                     </g>
                 ))}
             </svg>
