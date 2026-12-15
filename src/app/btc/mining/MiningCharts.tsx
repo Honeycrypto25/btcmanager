@@ -69,16 +69,19 @@ function Seg<T extends string | number>({ label, value, options, onChange }: { l
 
 export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[]; color: (p: string) => string; poolLabel: (p: string) => string }) {
     const [hl, setHl] = useState<{ w?: number; p?: string } | null>(null);
+    const [mode, setMode] = useState<"work" | "now">("work");
+    const uid = useId().replace(/:/g, "");
+    const val = (w: FlowWorker) => (mode === "work" ? w.work : w.ths);
 
     const links: { wi: number; person: string; v: number }[] = [];
     workers.forEach((w, wi) => {
         const sum = w.owners.reduce((a, o) => a + o.percent, 0);
-        if (!w.owners.length || !(sum > 0)) links.push({ wi, person: "Unassigned", v: w.work });
-        else for (const o of w.owners) links.push({ wi, person: o.person, v: (w.work * o.percent) / sum });
+        if (!w.owners.length || !(sum > 0)) links.push({ wi, person: "Unassigned", v: val(w) });
+        else for (const o of w.owners) links.push({ wi, person: o.person, v: (val(w) * o.percent) / sum });
     });
     const total = links.reduce((a, l) => a + l.v, 0) || 1;
     const people = [...new Set(links.map((l) => l.person))].map((p) => ({ p, v: links.filter((l) => l.person === p).reduce((a, l) => a + l.v, 0) })).sort((a, b) => b.v - a.v);
-    const left = workers.map((w, i) => ({ i, v: w.work })).sort((a, b) => b.v - a.v);
+    const left = workers.map((w, i) => ({ i, v: val(w) })).sort((a, b) => b.v - a.v);
     const PAD = 14, GAP = 16, MINH = 30, HB = 300;
     const avail = HB - PAD * 2 - GAP * (Math.max(left.length, people.length) - 1);
     const sc = Math.max(0.2, avail / total);
@@ -113,7 +116,7 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
                 const dur = (1.1 + 3.2 * (1 - workers[l.i].ths / maxT)).toFixed(2);
                 const on = !hl || (hl.w !== undefined ? k.wi === hl.w : k.person === hl.p);
                 const key = `${l.i}|${r.p}`;
-                ribs.push(<path key={`r${key}`} className="ms-rib" data-testid="flow-ribbon" d={d} stroke={c} strokeOpacity={0.3} strokeWidth={t.toFixed(1)} style={{ opacity: on ? 1 : 0.06 }} />);
+                ribs.push(<path key={`r${key}`} className="ms-rib" data-testid="flow-ribbon" d={d} stroke={`url(#${uid}-${people.findIndex((x) => x.p === r.p)})`} strokeWidth={t.toFixed(1)} style={{ opacity: on ? 1 : 0.06 }} />);
                 dots.push(
                     <path
                         key={`d${key}`}
@@ -130,8 +133,31 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
 
     if (!workers.length) return null;
     return (
-        <Glass title="Where the work goes" caption="Each ribbon is the work of a miner that ends up with a person. Thicker means more. The moving dots follow the hashrate." delay={0.1}>
+        <Glass
+            title="Where the work goes"
+            caption={mode === "work" ? "Each ribbon is the work a miner has done so far that ends up with a person. Thicker means more. The moving dots follow the hashrate." : "Each ribbon is the hashrate a miner produces right now that ends up with a person. Thicker means more."}
+            controls={
+                <Seg
+                    label="Flow measure"
+                    value={mode}
+                    options={[
+                        { v: "work", label: "Work so far" },
+                        { v: "now", label: "Hashrate now" },
+                    ]}
+                    onChange={setMode}
+                />
+            }
+            delay={0.1}
+        >
             <svg viewBox={`0 0 900 ${H}`} className="block h-auto w-full overflow-visible text-foreground" role="img" aria-label="Flow of work from miners to people" onMouseLeave={() => setHl(null)}>
+                <defs>
+                    {people.map((n, i) => (
+                        <linearGradient key={n.p} id={`${uid}-${i}`} gradientUnits="userSpaceOnUse" x1={x0} y1="0" x2={x1} y2="0">
+                            <stop offset="0" stopColor="#c9c6ba" stopOpacity={0.22} />
+                            <stop offset="1" stopColor={color(n.p)} stopOpacity={0.55} />
+                        </linearGradient>
+                    ))}
+                </defs>
                 {ribs}
                 {dots}
                 {L.map((l) => {
@@ -148,7 +174,7 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
                     <g key={`p${r.p}`} className="cursor-pointer" data-testid="flow-person" onMouseEnter={() => setHl({ p: r.p })}>
                         <rect x={x1} y={r.y} width={12} height={r.h} rx={4} fill={color(r.p)} />
                         <text x={x1 + 22} y={r.y + r.h / 2 - 3} fontSize="12.5" fontWeight={600} fill="currentColor">{r.p}</text>
-                        <text className="text-muted" x={x1 + 22} y={r.y + r.h / 2 + 12} fontSize="11" fill="currentColor">{((r.v / total) * 100).toFixed(1)}% of the work</text>
+                        <text className="text-muted" x={x1 + 22} y={r.y + r.h / 2 + 12} fontSize="11" fill="currentColor">{((r.v / total) * 100).toFixed(1)}% of the {mode === "work" ? "work" : "hashrate"}</text>
                     </g>
                 ))}
             </svg>

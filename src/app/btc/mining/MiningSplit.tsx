@@ -110,7 +110,7 @@ function Donut({ rows, color, ths, ready }: { rows: { person: string; sharePct: 
     const gap = rows.length > 1 ? 2.5 : 0;
     const motion = "stroke-dasharray .9s cubic-bezier(.2,.8,.2,1), stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1)";
     return (
-        <div className="relative mx-auto h-60 w-60">
+        <div className="relative mx-auto h-52 w-52">
             <svg viewBox="0 0 180 180" className="block h-full w-full" style={{ filter: "drop-shadow(0 0 22px rgba(214,162,76,.10))" }} role="img" aria-label="Share of the reward by person">
                 <circle cx="90" cy="90" r={R} fill="none" stroke="rgba(255,255,255,.05)" strokeWidth="20" />
                 {rows.map((r, i) => {
@@ -128,6 +128,58 @@ function Donut({ rows, color, ths, ready }: { rows: { person: string; sharePct: 
                     {rows.length} {rows.length === 1 ? "person" : "people"}
                 </span>
             </div>
+        </div>
+    );
+}
+
+const MINER_PALETTE = ["#7fd1e8", "#ff9f80", "#b4e05a", "#a99cff", "#f2d48b", "#ff8fc0"];
+
+/** The second ring: how much each miner produces right now, whoever owns it (no ownership percentages). */
+function MinerDonut({ miners, ready }: { miners: { key: string; name: string; ths: number }[]; ready: boolean }) {
+    const R = 74;
+    const C = 2 * Math.PI * R;
+    const total = miners.reduce((sum, m) => sum + m.ths, 0);
+    const rows = miners.map((m, i) => ({ ...m, pct: total > 0 ? (m.ths / total) * 100 : 0, color: MINER_PALETTE[i % MINER_PALETTE.length] }));
+    const drawn = rows.filter((r) => r.pct > 0);
+    const gap = drawn.length > 1 ? 2.5 : 0;
+    const top = rows.reduce<(typeof rows)[number] | null>((b, r) => (!b || r.pct > b.pct ? r : b), null);
+    const motion = "stroke-dasharray .9s cubic-bezier(.2,.8,.2,1), stroke-dashoffset .9s cubic-bezier(.2,.8,.2,1)";
+    return (
+        <div data-testid="miner-donut">
+            <div className="relative mx-auto h-52 w-52">
+                <svg viewBox="0 0 180 180" className="block h-full w-full" style={{ filter: "drop-shadow(0 0 22px rgba(127,209,232,.10))" }} role="img" aria-label="Hashrate by miner">
+                    <circle cx="90" cy="90" r={R} fill="none" stroke="rgba(255,255,255,.05)" strokeWidth="14" />
+                    {drawn.map((r) => {
+                        const len = Math.max(0, (r.pct / 100) * C - gap);
+                        const off = -(rows.slice(0, rows.indexOf(r)).reduce((x, y) => x + y.pct, 0) / 100) * C;
+                        return <circle key={r.key} data-testid="miner-seg" cx="90" cy="90" r={R} fill="none" strokeWidth="14" stroke={r.color} transform="rotate(-90 90 90)" style={{ strokeDasharray: ready ? `${len} ${C - len}` : `0 ${C}`, strokeDashoffset: off, transition: motion }} />;
+                    })}
+                </svg>
+                <div className="absolute inset-0 grid place-content-center px-9 text-center">
+                    {top && top.pct > 0 ? (
+                        <>
+                            <b className="font-display text-3xl font-semibold leading-none tracking-tight tabular-nums">
+                                <Num value={top.pct} fmt={(v) => `${Math.round(v)}%`} />
+                            </b>
+                            <small className="mt-1.5 truncate text-[11px] uppercase tracking-widest text-muted">{top.name}</small>
+                            <span className="mt-2 text-[11px] text-muted">
+                                {rows.length} {rows.length === 1 ? "miner" : "miners"}
+                            </span>
+                        </>
+                    ) : (
+                        <span className="text-xs text-muted">No miner online</span>
+                    )}
+                </div>
+            </div>
+            <ul className="mx-auto mt-2 grid max-w-[208px] gap-1.5">
+                {rows.map((r) => (
+                    <li key={r.key} className="flex items-center gap-2 text-xs" data-testid="miner-legend">
+                        <span className="h-2.5 w-2.5 shrink-0 rounded-[3px]" style={{ background: r.color, opacity: r.pct > 0 ? 1 : 0.3 }} />
+                        <span className="min-w-0 flex-1 truncate text-left text-foreground">{r.name}</span>
+                        <span className="tabular-nums text-muted">{r.ths > 0 ? `${r.ths.toFixed(2)} TH/s` : "off"}</span>
+                    </li>
+                ))}
+            </ul>
         </div>
     );
 }
@@ -598,8 +650,17 @@ export default function MiningSplit({
                             </div>
                         </div>
 
-                        <div className="grid gap-6 px-5 py-5 lg:grid-cols-[260px_1fr]">
-                            <Donut rows={people} color={col} ths={a.ths} ready={ready} />
+                        <div className="grid gap-6 px-5 py-5 lg:grid-cols-[auto_1fr]">
+                            <div className="flex flex-wrap items-start justify-center gap-x-8 gap-y-6">
+                                <div>
+                                    <Donut rows={people} color={col} ths={a.ths} ready={ready} />
+                                    <p className="mt-2 text-center text-[11px] uppercase tracking-widest text-muted">Who owns the work</p>
+                                </div>
+                                <div>
+                                    <MinerDonut miners={a.workers.map((w) => ({ key: w.key, name: w.name, ths: w.ths }))} ready={ready} />
+                                    <p className="mt-2 text-center text-[11px] uppercase tracking-widest text-muted">What each miner produces</p>
+                                </div>
+                            </div>
                             <div>
                                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5">
                                     <h3 className="text-[15px] font-semibold text-foreground">Who contributes</h3>
