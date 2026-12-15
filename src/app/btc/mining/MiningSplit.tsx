@@ -260,7 +260,7 @@ function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Work
         const thisWeek = sum(weekStart, Infinity);
         const lastWeek = sum(weekStart - 7 * 86400000, weekStart);
 
-        const W = 640, H = 150, TOP = 10, BOT = 128;
+        const W = 640, TOP = 10, BOT = 128;
         const max = Math.max(peak, 0.1) * 1.12;
         const X = (t: number) => ((t - t0) / (t1 - t0)) * W;
         const Y = (v: number) => BOT - (v / max) * (BOT - TOP);
@@ -326,28 +326,32 @@ function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Work
                             {fmtWhen(hp[0])} · <b className="font-mono">{fmtTh(hp[1])}</b> TH/s
                         </div>
                     )}
-                    <svg viewBox={`0 0 ${W} ${H}`} className="block h-[150px] w-full" role="img" aria-label={`Hashrate of ${w.name}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
-                        <line x1="0" x2={W} y1={BOT} y2={BOT} stroke="currentColor" strokeOpacity=".12" />
-                        <line x1="0" x2={W} y1={Y(max / 1.12 / 2)} y2={Y(max / 1.12 / 2)} stroke="currentColor" strokeOpacity=".06" strokeDasharray="3 5" />
+                    <svg viewBox={`0 0 ${W} ${BOT + 4}`} preserveAspectRatio="none" className="block h-[132px] w-full" role="img" aria-label={`Hashrate of ${w.name}`} onMouseMove={onMove} onMouseLeave={() => setHover(null)}>
+                        <line x1="0" x2={W} y1={BOT} y2={BOT} stroke="currentColor" strokeOpacity=".12" vectorEffect="non-scaling-stroke" />
+                        <line x1="0" x2={W} y1={Y(max / 1.12 / 2)} y2={Y(max / 1.12 / 2)} stroke="currentColor" strokeOpacity=".06" strokeDasharray="3 5" vectorEffect="non-scaling-stroke" />
                         {runs.map((r, i) =>
                             r.length === 1 ? (
-                                <circle key={i} cx={X(r[0][0])} cy={Y(r[0][1])} r="2.5" fill={c0} />
+                                <line key={i} x1={X(r[0][0])} x2={X(r[0][0])} y1={Y(r[0][1])} y2={Y(r[0][1])} stroke={c0} strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
                             ) : (
                                 <g key={i}>
                                     <path d={`${line(r)} L${X(r[r.length - 1][0]).toFixed(1)},${BOT} L${X(r[0][0]).toFixed(1)},${BOT} Z`} fill={c0} fillOpacity=".16" />
-                                    <path d={line(r)} fill="none" stroke={c0} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+                                    <path d={line(r)} fill="none" stroke={c0} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
                                 </g>
                             ),
                         )}
-                        {hp && (
-                            <g>
-                                <line x1={X(hp[0])} x2={X(hp[0])} y1={TOP} y2={BOT} stroke="currentColor" strokeOpacity=".25" />
-                                <circle cx={X(hp[0])} cy={Y(hp[1])} r="4" fill={c0} stroke="#0b0b0a" strokeWidth="1.5" />
-                            </g>
-                        )}
-                        <text x="0" y={H - 3} fontSize="11" fill="currentColor" fillOpacity=".55">{fmtWhen(t0)}</text>
-                        <text x={W} y={H - 3} fontSize="11" fill="currentColor" fillOpacity=".55" textAnchor="end">now</text>
+                        {hp && <line x1={X(hp[0])} x2={X(hp[0])} y1={TOP} y2={BOT} stroke="currentColor" strokeOpacity=".25" vectorEffect="non-scaling-stroke" />}
                     </svg>
+                    {hp && (
+                        <span
+                            data-testid="miner-dot"
+                            className="pointer-events-none absolute h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-[1.5px] border-[#0b0b0a]"
+                            style={{ left: `${(X(hp[0]) / W) * 100}%`, top: `${(Y(hp[1]) / (BOT + 4)) * 132}px`, background: c0 }}
+                        />
+                    )}
+                    <div className="mt-1 flex justify-between text-[11px] text-muted">
+                        <span>{fmtWhen(t0)}</span>
+                        <span>now</span>
+                    </div>
                     {inRange.length === 0 && <p className="mt-1 text-xs text-muted">No samples in this period.</p>}
                 </div>
             </>
