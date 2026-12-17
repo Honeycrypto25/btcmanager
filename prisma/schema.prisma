@@ -2023,6 +2023,24 @@ model MiningWork {
   @@index([userId, hour])
 }
 
+/// A closed accounting period of one reward address. The work and percentages the page shows count only from the end of the last
+/// closed period, so a person who joins later does not start behind. data = { rows: [{ person, work, sharePct }], total } as it was when closed.
+model MiningPeriod {
+  id        String   @id @default(cuid())
+  userId    String
+  address   String
+  startedAt DateTime
+  endedAt   DateTime
+  /// "new-person" (an owner with a new name was added) or "manual" (the button)
+  reason    String
+  /// The new name that closed it, when reason is "new-person"
+  trigger   String?
+  data      Json
+  createdAt DateTime @default(now())
+
+  @@index([userId, address, endedAt])
+}
+
 /// How a found block's reward is split between the people who own the miners, frozen when the block was recorded.
 model MiningSplit {
   id           String   @id @default(cuid())

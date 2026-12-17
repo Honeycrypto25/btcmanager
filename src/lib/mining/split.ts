@@ -1,7 +1,7 @@
 import "server-only";
 import { db } from "@/lib/db";
 import { fetchWorkerStats, type WorkerStat } from "./pool-stats";
-import { computeShares, keyParts, liveExtra, splitSats, workerKey, type Owner, type ShareRow } from "./split-math";
+import { computeShares, keyParts, liveExtra, periodWeight, splitSats, workerKey, type Owner, type ShareRow } from "./split-math";
 
 const HOUR_MS = 3600000;
 
@@ -9,7 +9,8 @@ const HOUR_MS = 3600000;
  * Splitting a block reward between the people who own the miners.
  *
  *  - every hour the cron saves, for each worker, its 1-hour average hashrate (MiningWork);
- *  - a worker's contribution is the sum of its samples since the first one (never reset);
+ *  - a worker's contribution is the sum of its samples since its reward address's current period began (the first sample, or the moment
+ *    the last period was closed, see closePeriod: a new person joining starts everybody from zero);
  *  - each worker has owners with percentages (MiningOwner), e.g. 50 / 50 or 70 / 30;
  *  - a person's share = the sum over workers of (worker contribution x that person's percent),
  *    divided by the contribution of all the workers on the reward address.
@@ -70,6 +71,8 @@ export interface AddressView {
     total: number;
     /** Hashrate of all the workers on the address now, TH/s. */
     ths: number;
+    /** When the current period began (ISO), or null when it began with the first sample. */
+    periodStart: string | null;
 }
 
 const LIVE_TTL_MS = 40_000;
@@ -99,11 +102,12 @@ export interface SplitView {
  */
 export async function getSplitView(userId: string, opts: { live?: boolean } = {}): Promise<SplitView> {
     const now = Date.now();
-    const [sums, ownerRows, miners, recent] = await Promise.all([
+    const [sums, ownerRows, miners, recent, closed] = await Promise.all([
         db.miningWork.groupBy({ by: ["key"], where: { userId }, _sum: { ghs: true }, _max: { at: true } }),
         db.miningOwner.findMany({ where: { userId } }),
         db.miningMiner.findMany({ where: { userId }, select: { address: true, pool: true } }),
         db.miningWork.findMany({ where: { userId, hour: { gte: new Date(now - 4 * 3600000) } }, orderBy: { hour: "desc" }, select: { key: true, ghs: true } }),
+        db.miningPeriod.groupBy({ by: ["address"], where: { userId }, _max: { endedAt: true } }),
     ]);
     const work: Record<string, number> = {};
     const lastAt: Record<string, number> = {};
@@ -111,6 +115,10 @@ export async function getSplitView(userId: string, opts: { live?: boolean } = {}
         work[s.key] = (s._sum.ghs ?? 0) / 1000;
         lastAt[s.key] = s._max.at?.getTime() ?? 0;
     }
+    // an address whose period was closed counts only the work since then
+    const starts = new Map<string, Date>();
+    for (const p of closed) if (p._max.endedAt) starts.set(p.address, p._max.endedAt);
+    await applyPeriods(userId, starts, work, lastAt);
     const rate: Record<string, number> = {}; // TH/s: the newest sample of each worker (rows come newest first) ...
     for (const r of recent) if (!(r.key in rate)) rate[r.key] = r.ghs / 1000;
 
@@ -157,9 +165,83 @@ export async function getSplitView(userId: string, opts: { live?: boolean } = {}
             rows: rows.map((x) => ({ ...x, ths: nowByPerson.get(x.person) ?? 0 })),
             total,
             ths: Object.values(r).reduce((a, b) => a + b, 0),
+            periodStart: starts.get(address)?.toISOString() ?? null,
         });
     }
     return { addresses: out.sort((a, b) => b.total - a.total), live, asOf: new Date(now).toISOString() };
+}
+
+/**
+ * For every address with a closed period, replaces the work of its workers by the work since the period began. A sample is the average of the
+ * hour before it, so the first one after the start counts only the part of its hour that lies after it (periodWeight); the part before was
+ * already in the old period. A worker with no sample since then starts at zero and its live time starts from the period start.
+ */
+async function applyPeriods(userId: string, starts: Map<string, Date>, work: Record<string, number>, lastAt: Record<string, number>): Promise<void> {
+    await Promise.all(
+        [...starts].map(async ([address, start]) => {
+            const marker = `:${address}:`;
+            const t0 = start.getTime();
+            const edge = new Date(t0 + HOUR_MS);
+            const [bulk, boundary] = await Promise.all([
+                db.miningWork.groupBy({ by: ["key"], where: { userId, key: { contains: marker }, at: { gte: edge } }, _sum: { ghs: true }, _max: { at: true } }),
+                db.miningWork.findMany({ where: { userId, key: { contains: marker }, at: { gt: start, lt: edge } }, select: { key: true, ghs: true, at: true } }),
+            ]);
+            for (const key of Object.keys(work)) {
+                if (!key.includes(marker)) continue;
+                work[key] = 0;
+                lastAt[key] = t0;
+            }
+            for (const b of bulk) {
+                work[b.key] = (work[b.key] ?? 0) + (b._sum.ghs ?? 0) / 1000;
+                lastAt[b.key] = Math.max(lastAt[b.key] ?? 0, b._max.at?.getTime() ?? 0);
+            }
+            for (const r of boundary) {
+                work[r.key] = (work[r.key] ?? 0) + (r.ghs / 1000) * periodWeight(r.at.getTime(), t0);
+                lastAt[r.key] = Math.max(lastAt[r.key] ?? 0, r.at.getTime());
+            }
+        })
+    );
+}
+
+export interface PeriodRow {
+    id: string;
+    address: string;
+    startedAt: string;
+    endedAt: string;
+    reason: string;
+    rows: { person: string; work: number; sharePct: number }[];
+    total: number;
+}
+
+/**
+ * Closes the current period of one reward address: saves what each person had (work and percentage, as the page shows them right now) and
+ * starts everybody from zero. Nothing is saved when no work has been done yet. A second call within 5 seconds is ignored (a double click).
+ */
+export async function closePeriod(userId: string, address: string, reason: "new-person" | "manual", trigger: string | null): Promise<{ closed: boolean }> {
+    const recent = await db.miningPeriod.findFirst({ where: { userId, address, createdAt: { gt: new Date(Date.now() - 5000) } }, select: { id: true } });
+    if (recent) return { closed: false };
+    const full = await getSplitView(userId, { live: true });
+    const view = full.addresses.find((a) => a.address === address);
+    if (!view || !(view.total > 0)) return { closed: false };
+    const endedAt = new Date(full.asOf); // the very instant the figures were computed for: the next period starts exactly here
+    let startedAt: Date;
+    if (view.periodStart) startedAt = new Date(view.periodStart);
+    else {
+        const first = await db.miningWork.aggregate({ where: { userId, key: { contains: `:${address}:` } }, _min: { at: true } });
+        startedAt = first._min.at ? new Date(first._min.at.getTime() - HOUR_MS) : endedAt; // the first sample is the average of the hour before it
+    }
+    const rows = view.rows.map((r) => ({ person: r.person, work: Math.round(r.work * 1000) / 1000, sharePct: Math.round(r.sharePct * 100) / 100 }));
+    await db.miningPeriod.create({ data: { userId, address, startedAt, endedAt, reason, trigger, data: { rows, total: Math.round(view.total * 1000) / 1000 } } });
+    return { closed: true };
+}
+
+/** The closed periods, newest first. Read when the page opens and after a period is closed, not on every refresh. */
+export async function getPeriods(userId: string, limit = 60): Promise<PeriodRow[]> {
+    const list = await db.miningPeriod.findMany({ where: { userId }, orderBy: { endedAt: "desc" }, take: Math.min(200, Math.max(1, limit)) });
+    return list.map((p) => {
+        const d = (p.data ?? {}) as { rows?: PeriodRow["rows"]; total?: number };
+        return { id: p.id, address: p.address, startedAt: p.startedAt.toISOString(), endedAt: p.endedAt.toISOString(), reason: p.reason, rows: Array.isArray(d.rows) ? d.rows : [], total: Number(d.total) || 0 };
+    });
 }
 
 /** Freezes the split of a block that was just recorded, so later changes of owners or work do not alter it. */

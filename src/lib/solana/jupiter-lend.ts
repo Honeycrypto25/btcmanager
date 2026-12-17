@@ -239,6 +239,8 @@ export async function fetchOwnerPositions(owner: string): Promise<LendPosition[]
  * the out-direction is an assumption from the field names.
  */
 const FLUID_API = "https://api.solana.fluid.io/v2";
+/** SOL change below this, in a transaction that also moves USDC, is fee/tip noise and not a collateral deposit or withdrawal. */
+const CHAIN_FEE_NOISE_SOL = 0.005;
 
 export interface LendAction {
     id: number;
@@ -455,10 +457,16 @@ async function chainActionsFor(p: LendPosition, fluid: LendAction[], wallets: st
         const rows: LendAction[] = [];
         let n = 0;
         for (const t of txs) {
-            const colIn = t.solDelta < -0.0005 ? -t.solDelta : 0;
-            const colOut = t.solDelta > 0.0005 ? t.solDelta : 0;
+            let colIn = t.solDelta < -0.0005 ? -t.solDelta : 0;
+            let colOut = t.solDelta > 0.0005 ? t.solDelta : 0;
             const borrow = t.usdcDelta > 0.01 ? t.usdcDelta : 0;
             const payback = t.usdcDelta < -0.01 ? -t.usdcDelta : 0;
+            // A transaction that moves USDC also pays priority fees / tips: a few thousandths of SOL are that cost, not a collateral change
+            // (it showed a 6.75 USDC payback as "Multiply" with +0.001285 SOL).
+            if (borrow > 0 || payback > 0) {
+                if (colIn < CHAIN_FEE_NOISE_SOL) colIn = 0;
+                if (colOut < CHAIN_FEE_NOISE_SOL) colOut = 0;
+            }
             if (!colIn && !colOut && !borrow && !payback) continue;
             const px = colIn || colOut ? (await solPriceAt(new Date(t.at).getTime())) ?? p.collateral.priceUsd : p.collateral.priceUsd;
             const hasCol = colIn > 0 || colOut > 0;

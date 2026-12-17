@@ -19,6 +19,16 @@ export interface ShareRow {
     sharePct: number;
 }
 
+/**
+ * Names in `incoming` that are not among the `known` owners of a reward address (case-insensitive): the people who would be new.
+ * When nobody owns anything on the address yet, the first owners are not "new": there is nobody to be fair to, so it returns none.
+ */
+export function newPeople(known: string[], incoming: string[]): string[] {
+    if (known.length === 0) return [];
+    const have = new Set(known.map((p) => p.trim().toLowerCase()));
+    return incoming.filter((p) => !have.has(p.trim().toLowerCase()));
+}
+
 /** key = "pool:address:worker" */
 export const workerKey = (pool: string, addr: string, worker: string) => `${pool}:${addr}:${worker || "default"}`;
 export const keyParts = (key: string) => {
@@ -55,6 +65,14 @@ export function splitSats(rows: ShareRow[], rewardSats: number): number[] {
 }
 
 const HOUR_MS = 3600000;
+
+/**
+ * How much of an hourly sample belongs to a period that started at `startMs`. A sample taken at `atMs` is the average of the hour before it,
+ * so a sample taken 20 minutes after the start has only those 20 minutes in the new period (the rest was already counted in the old one).
+ */
+export function periodWeight(atMs: number, startMs: number): number {
+    return Math.min(1, Math.max(0, (atMs - startMs) / HOUR_MS));
+}
 
 /**
  * Work (TH/s-hours) not yet in a saved sample: the worker's hashrate now (TH/s) times the time since its last sample,
