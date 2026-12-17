@@ -149,7 +149,12 @@ export async function chainLendTransactions(wallets: string[], known: Set<string
             // Every page back to the cut-off date (not just the latest 100): a busy wallet would otherwise push older Lend operations out of view.
             const key = new PublicKey(wallet);
             const { sigs, complete } = await collectSignatures(
-                (before) => memo(["lend-sigs-v2", wallet, before ?? "", String(SIG_PAGE)], 60, () => rpc(() => connection.getSignaturesForAddress(key, { limit: SIG_PAGE, before }))),
+                (before) =>
+                    // The cache stores JSON, and web3.js v3 returns bigint fields (slot, blockTime): keep only plain values.
+                    memo(["lend-sigs-v3", wallet, before ?? "", String(SIG_PAGE)], 60, async () => {
+                        const page = await rpc(() => connection.getSignaturesForAddress(key, { limit: SIG_PAGE, before }));
+                        return page.map((s) => ({ signature: String(s.signature), blockTime: s.blockTime == null ? null : Number(s.blockTime), err: s.err ? 1 : null }));
+                    }),
                 sinceMs
             );
             if (!complete) incomplete = true;
