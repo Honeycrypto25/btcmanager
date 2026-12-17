@@ -2,6 +2,7 @@ import "server-only";
 import { unstable_cache } from "next/cache";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { getRpcUrl } from "./wallet";
+import { collectSignatures, orderCandidates, SIG_PAGE } from "./lend-chain-scan";
 
 /**
  * Jupiter Lend history read straight from the Solana chain, to complete Fluid's indexer history (which can lag or stop).
@@ -125,6 +126,8 @@ export interface ChainScan {
     failed: number;
     /** Set when the whole scan could not run. */
     error: string | null;
+    /** True when a wallet has more transactions than the scan reads back to the cut-off date: older Lend operations may be missing. */
+    incomplete: boolean;
 }
 
 /**
@@ -135,15 +138,23 @@ export interface ChainScan {
 export async function chainLendTransactions(wallets: string[], known: Set<string>, calibration: string[], sinceMs: number): Promise<ChainScan> {
     const out: ChainLendTx[] = [];
     let failed = 0;
+    let incomplete = false;
     try {
         const connection = new Connection(getRpcUrl(), { commitment: "confirmed", disableRetryOnRateLimit: true });
         const programs = await lendPrograms(connection, calibration);
-        if (programs.length === 0) return { txs: out, failed, error: null };
+        if (programs.length === 0) return { txs: out, failed, error: null, incomplete };
         const seen = new Set<string>();
         const deadline = Date.now() + 12_000; // stop reading after 12 s so a slow or limited node can never stall the page
         for (const wallet of wallets) {
-            const sigs = await rpc(() => connection.getSignaturesForAddress(new PublicKey(wallet), { limit: 100 }));
-            const fresh = sigs.filter((s) => !s.err && !known.has(s.signature) && !seen.has(s.signature) && s.blockTime != null && Number(s.blockTime) * 1000 >= sinceMs).slice(0, 25);
+            // Every page back to the cut-off date (not just the latest 100): a busy wallet would otherwise push older Lend operations out of view.
+            const key = new PublicKey(wallet);
+            const { sigs, complete } = await collectSignatures(
+                (before) => memo(["lend-sigs-v2", wallet, before ?? "", String(SIG_PAGE)], 60, () => rpc(() => connection.getSignaturesForAddress(key, { limit: SIG_PAGE, before }))),
+                sinceMs
+            );
+            if (!complete) incomplete = true;
+            const candidates = sigs.filter((s) => !s.err && !known.has(s.signature) && !seen.has(s.signature) && s.blockTime != null && Number(s.blockTime) * 1000 >= sinceMs);
+            const fresh = orderCandidates(candidates).slice(0, 400);
             for (const s of fresh) {
                 seen.add(s.signature);
                 const at = new Date(Number(s.blockTime) * 1000).toISOString();
@@ -165,9 +176,9 @@ export async function chainLendTransactions(wallets: string[], known: Set<string
         }
     } catch (err) {
         console.warn("[lend-chain] scan failed:", (err as Error).message);
-        return { txs: out.sort((a, b) => (a.at < b.at ? 1 : -1)), failed, error: (err as Error).message };
+        return { txs: out.sort((a, b) => (a.at < b.at ? 1 : -1)), failed, error: (err as Error).message, incomplete };
     }
-    return { txs: out.sort((a, b) => (a.at < b.at ? 1 : -1)), failed, error: null };
+    return { txs: out.sort((a, b) => (a.at < b.at ? 1 : -1)), failed, error: null, incomplete };
 }
 
 /** SOL price (USD) at the minute of a transaction, from Binance 1-minute candles. Null when unavailable. */

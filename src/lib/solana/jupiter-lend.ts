@@ -440,13 +440,13 @@ export function interestCurve(p: LendPosition, actions: LendAction[], interest: 
  * Lend operations that are on the chain but missing from Fluid's history, as history rows (never throws).
  * Needs SOL collateral and USDC debt (the amounts are read as the wallet's SOL / USDC balance change).
  */
-async function chainActionsFor(p: LendPosition, fluid: LendAction[], wallets: string[]): Promise<{ rows: LendAction[]; failed: number; error: string | null }> {
+async function chainActionsFor(p: LendPosition, fluid: LendAction[], wallets: string[]): Promise<{ rows: LendAction[]; failed: number; error: string | null; incomplete: boolean }> {
     try {
-        if (!/^w?sol$/i.test(p.collateral.symbol) || !/^usdc$/i.test(p.debt.symbol)) return { rows: [], failed: 0, error: null };
+        if (!/^w?sol$/i.test(p.collateral.symbol) || !/^usdc$/i.test(p.debt.symbol)) return { rows: [], failed: 0, error: null, incomplete: false };
         const ok = fluid.filter((a) => a.status === "success" && a.signature);
         const dep = ok.find((a) => a.type === "deposit");
         const pay = ok.find((a) => a.type === "payback");
-        if (!dep || !pay) return { rows: [], failed: 0, error: null };
+        if (!dep || !pay) return { rows: [], failed: 0, error: null, incomplete: false };
         const newest = ok.reduce((m, a) => Math.max(m, new Date(a.at).getTime() || 0), 0);
         const signers = [...ok].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 6).map((a) => a.signer).filter(Boolean);
         const scan = Array.from(new Set([p.owner, ...wallets, ...signers])).slice(0, 4);
@@ -481,10 +481,10 @@ async function chainActionsFor(p: LendPosition, fluid: LendAction[], wallets: st
                 debtOutUsd: 0,
             });
         }
-        return { rows, failed: scanned.failed, error: scanned.error };
+        return { rows, failed: scanned.failed, error: scanned.error, incomplete: scanned.incomplete };
     } catch (err) {
         console.warn("[jupiter-lend] chain history failed:", (err as Error).message);
-        return { rows: [], failed: 0, error: (err as Error).message };
+        return { rows: [], failed: 0, error: (err as Error).message, incomplete: false };
     }
 }
 
@@ -514,6 +514,7 @@ export async function getLendOverview(opts: { record?: boolean } = {}): Promise<
                     actions = [...chain.rows, ...fluidActions].sort((a, b) => (a.at < b.at ? 1 : -1));
                     if (chain.error) chainNote = `Completarea istoricului de pe lanț a eșuat (${chain.error}). Tranzacțiile recente pot lipsi; reîncarcă pagina peste un minut.`;
                     else if (chain.failed > 0) chainNote = `${chain.failed} tranzacții nu au putut fi citite de pe lanț (limita de cereri a nodului RPC). Reîncarcă pagina peste un minut, vor fi încercate din nou.`;
+                    else if (chain.incomplete) chainNote = "Un portofel are foarte multe tranzacții după ultima din istoricul Fluid, deci cele mai vechi operațiuni Lend pot lipsi din completarea de pe lanț.";
                 } else if (base.positions.length > 1) {
                     chainNote = "Cu mai multe poziții nu completez istoricul de pe lanț: dacă Fluid întârzie, tranzacțiile recente pot lipsi.";
                 }
