@@ -9,7 +9,7 @@ import { getSolPriceUsd } from "@/lib/solana/jupiter";
 import { getUsdcBalance } from "@/lib/solana/wallet";
 import { getPriceHistory } from "@/lib/price-history";
 import { cancelAllLadderOrders, runLadderForUser } from "@/lib/solana/ladder";
-import { buildGrid, computeLadder, type LadderLevel } from "@/lib/solana/ladder-levels";
+import { buildGrid, buildZoneGrid, computeLadder, parseZones, validateZones, LADDER_ZONE_MIN_ORDER_USD, type LadderLevel, type LadderZone } from "@/lib/solana/ladder-levels";
 
 const PLAN_COLORS = ["#60a5fa", "#a78bfa", "#f59e0b", "#f472b6", "#22d3ee", "#a3e635"];
 
@@ -45,6 +45,7 @@ export interface LadderPlanDTO {
     lastRunStatus: string | null;
     lastRunNote: string | null;
     gridLevels: number; // number of levels in the plan's grid
+    zones: LadderZone[] | null; // price zones (zone mode); null = the usual grid
 }
 
 export interface LadderOrderDTO {
@@ -140,6 +141,7 @@ export async function getLadderPageData(): Promise<LadderPageData> {
     }));
 
     const plans: LadderPlanView[] = planRows.map((p) => {
+        const zones = parseZones(p.zones);
         const dto: LadderPlanDTO = {
             id: p.id,
             number: p.number,
@@ -159,7 +161,8 @@ export async function getLadderPageData(): Promise<LadderPageData> {
             lastRunAt: p.lastRunAt ? p.lastRunAt.toISOString() : null,
             lastRunStatus: p.lastRunStatus,
             lastRunNote: p.lastRunNote,
-            gridLevels: buildGrid(Number(p.anchorPriceUsd), Number(p.floorPriceUsd), Number(p.stepPercent), Number(p.skew)).length,
+            zones,
+            gridLevels: zones ? buildZoneGrid(zones, Number(p.stepPercent)).length : buildGrid(Number(p.anchorPriceUsd), Number(p.floorPriceUsd), Number(p.stepPercent), Number(p.skew)).length,
         };
         const mine = orders.filter((o) => o.planId === p.id);
         const filled = mine.filter((o) => o.status === "FILLED");
@@ -171,6 +174,7 @@ export async function getLadderPageData(): Promise<LadderPageData> {
                       floor: dto.floorPriceUsd,
                       stepPercent: dto.stepPercent,
                       skew: dto.skew,
+                      zones: dto.zones,
                       budgetRemainingUsd: Math.max(0, dto.budgetUsd - spentUsd),
                       priceNow,
                       doneLevels: new Set<number>(filled.filter((o) => o.cycle === p.cycle).map((o) => o.levelIndex)),
@@ -256,9 +260,15 @@ export async function saveLadderPlan(planId: string | null, input: LadderPlanInp
             const existing = await db.solanaLadderPlan.findFirst({ where: { id: planId, userId } });
             if (!existing) throw new Error("Planul nu există.");
             if (existing.status === "CANCELLED") throw new Error("Planul e anulat; nu mai poate fi modificat.");
-            const gridChanged = Number(existing.floorPriceUsd) !== input.floorPriceUsd || Number(existing.stepPercent) !== input.stepPercent || Number(existing.skew) !== input.skew;
+            // A plan with price zones keeps its zones and the step they were built with; only budget, reserve and the switches change.
+            if (parseZones(existing.zones)) {
+                data.floorPriceUsd = Number(existing.floorPriceUsd);
+                data.stepPercent = Number(existing.stepPercent);
+                data.skew = Number(existing.skew);
+            }
+            const gridChanged = Number(existing.floorPriceUsd) !== data.floorPriceUsd || Number(existing.stepPercent) !== data.stepPercent || Number(existing.skew) !== data.skew;
             await db.solanaLadderPlan.update({ where: { id: planId }, data });
-            await db.solanaLadderLog.create({ data: { userId, message: `[${existing.name}] Setări salvate (activ: ${input.enabled ? "da" : "nu"}, buget $${input.budgetUsd}, minim $${input.floorPriceUsd}, pas ${input.stepPercent}%, factor ${input.skew}).${gridChanged ? " Grila s-a schimbat — ordinele existente se recalculează la următoarea rulare." : ""}` } });
+            await db.solanaLadderLog.create({ data: { userId, message: `[${existing.name}] Setări salvate (activ: ${input.enabled ? "da" : "nu"}, buget $${input.budgetUsd}, minim $${data.floorPriceUsd}, pas ${data.stepPercent}%, factor ${data.skew}).${gridChanged ? " Grila s-a schimbat — ordinele existente se recalculează la următoarea rulare." : ""}` } });
         } else {
             const count = await db.solanaLadderPlan.count({ where: { userId } });
             if (count > 0) throw new Error("Există deja un plan; folosește „Adaugă bani” pentru un plan nou.");
@@ -277,14 +287,25 @@ export async function saveLadderPlan(planId: string | null, input: LadderPlanInp
  * "Adaugă bani": creates the next plan (Plan 2, 3, ...) anchored to the CURRENT price, with the first active plan's
  * step / minimum / factor, so its levels interleave with the existing ones. Starts active and places its orders now.
  */
-export async function addLadderPlan(input: { budgetUsd: number }): Promise<{ ok: boolean; message: string }> {
+export async function addLadderPlan(input: { budgetUsd: number; zones?: LadderZone[] }): Promise<{ ok: boolean; message: string }> {
     try {
         const userId = await adminUserId();
         if (!(input.budgetUsd >= 5)) throw new Error("Bugetul trebuie să fie de cel puțin $5.");
         const plans = await db.solanaLadderPlan.findMany({ where: { userId }, orderBy: { number: "asc" } });
-        const base = plans.find((p) => p.status === "ACTIVE") ?? plans[0];
+        // The step (and the other settings) come from the first active GRID plan, so a zone plan never becomes the template.
+        const base = plans.find((p) => p.status === "ACTIVE" && !parseZones(p.zones)) ?? plans.find((p) => !parseZones(p.zones)) ?? plans[0];
         if (!base) throw new Error("Creează întâi Planul 1.");
+        let zones: LadderZone[] | null = null;
+        if (input.zones) {
+            const err = validateZones(input.zones, Number(base.stepPercent));
+            if (err) throw new Error(err);
+            zones = [...input.zones].map((z) => ({ topUsd: Number(z.topUsd), bottomUsd: Number(z.bottomUsd), percent: Number(z.percent) })).sort((a, b) => b.topUsd - a.topUsd);
+        }
         const price = await getSolPriceUsd();
+        if (zones) {
+            const placeable = computeLadder({ anchor: price, floor: Math.min(...zones.map((z) => z.bottomUsd)), stepPercent: Number(base.stepPercent), skew: 1, budgetRemainingUsd: input.budgetUsd, priceNow: price, doneLevels: new Set<number>(), zones }).filter((l) => l.amountUsd > 0);
+            if (placeable.length === 0) throw new Error(`Cu bugetul și intervalele alese nu iese niciun ordin de cel puțin $${LADDER_ZONE_MIN_ORDER_USD} (sau toate intervalele sunt peste prețul curent).`);
+        }
         const number = Math.max(...plans.map((p) => p.number)) + 1;
         const name = `Plan ${number}`;
         await db.solanaLadderPlan.create({
@@ -295,15 +316,18 @@ export async function addLadderPlan(input: { budgetUsd: number }): Promise<{ ok:
                 color: PLAN_COLORS[(number - 1) % PLAN_COLORS.length],
                 enabled: true,
                 budgetUsd: input.budgetUsd,
-                floorPriceUsd: base.floorPriceUsd,
+                floorPriceUsd: zones ? Math.min(...zones.map((z) => z.bottomUsd)) : base.floorPriceUsd,
                 stepPercent: base.stepPercent,
                 skew: base.skew,
                 reserveUsd: base.reserveUsd,
                 depositToLend: base.depositToLend,
                 anchorPriceUsd: price,
+                // plain objects (not the LadderZone interface) so Prisma accepts them as JSON
+                ...(zones ? { zones: zones.map((z) => ({ topUsd: z.topUsd, bottomUsd: z.bottomUsd, percent: z.percent })) } : {}),
             },
         });
-        await db.solanaLadderLog.create({ data: { userId, message: `[${name}] Creat: buget $${input.budgetUsd}, ancorat la prețul curent $${price.toFixed(2)}.` } });
+        const zoneTxt = zones ? ` Intervale: ${zones.map((z) => `$${z.topUsd}–$${z.bottomUsd} ${z.percent}%`).join(", ")}, pas maxim ${Number(base.stepPercent)}%.` : "";
+        await db.solanaLadderLog.create({ data: { userId, message: `[${name}] Creat: buget $${input.budgetUsd}, ancorat la prețul curent $${price.toFixed(2)}.${zoneTxt}` } });
         const r = await runLadderForUser(userId, { origin: "manual" });
         revalidatePath("/solana/ladder");
         return { ok: r.ok, message: `${name} creat. ${r.note}` };
@@ -352,6 +376,7 @@ export async function reanchorLadder(planId: string): Promise<{ ok: boolean; mes
         const plan = await db.solanaLadderPlan.findFirst({ where: { id: planId, userId } });
         if (!plan) throw new Error("Planul nu există.");
         if (plan.status === "CANCELLED") throw new Error("Planul e anulat.");
+        if (parseZones(plan.zones)) throw new Error("Planul pe intervale are nivelurile fixe (nu folosește ancora); nu se re-ancorează.");
         const price = await getSolPriceUsd();
         const r = await cancelAllLadderOrders(userId, "re-ancorare", planId);
         if (r.failed > 0) throw new Error(`${r.failed} ordine nu au putut fi anulate; nu schimb grila.`);

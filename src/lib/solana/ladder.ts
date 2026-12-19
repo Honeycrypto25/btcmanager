@@ -6,7 +6,7 @@ import { loadBotKeypair, getRpcUrl, getUsdcBalance } from "./wallet";
 import { cancelTriggerV1Order, createTriggerBuyOrder, getActiveTriggerOrders, getHistoricalTriggerOrder, getSolPriceUsd } from "./jupiter";
 import { SOL_DECIMALS, SOL_MINT, USDC_DECIMALS, USDC_MINT } from "./constants";
 import { listSweepLendPositions, prepareLendDeposit, sendPreparedDeposit } from "./lend-deposit";
-import { computeLadder, LADDER_MIN_ORDER_USD } from "./ladder-levels";
+import { computeLadder, LADDER_MIN_ORDER_USD, parseZones } from "./ladder-levels";
 import { sendLadderAlert } from "@/lib/email/ladder-alert";
 
 /**
@@ -249,6 +249,7 @@ async function rebuild(userId: string, plan: Plan, wallet: string, opsBudget: { 
         budgetRemainingUsd: spendable,
         priceNow,
         doneLevels: done,
+        zones: parseZones(plan.zones),
     });
 
     const byLevel = new Map(placed.map((o) => [o.levelIndex, o]));

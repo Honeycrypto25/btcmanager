@@ -17,7 +17,7 @@ import {
     type LadderPlanView,
     type LadderPlanInput,
 } from "@/app/actions/solana-ladder";
-import { computeLadder } from "@/lib/solana/ladder-levels";
+import { computeLadder, validateZones, LADDER_MAX_ZONES, LADDER_ZONE_MIN_ORDER_USD, type LadderZone } from "@/lib/solana/ladder-levels";
 import { NearestOrdersCards, type NearOrder } from "@/components/ui/NearestOrdersCards";
 
 const usd = (n: number | null | undefined, d = 2) => (n === null || n === undefined ? "—" : `$${n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`);
@@ -95,6 +95,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
         depositToLend: plan.depositToLend,
     });
     const cancelled = plan.status === "CANCELLED";
+    const zoned = !!plan.zones && plan.zones.length > 0;
 
     function act(fn: () => Promise<{ ok: boolean; message: string }>) {
         setMessage(null);
@@ -121,7 +122,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
                     </span>
                 </div>
                 <span className="text-xs text-faint">
-                    Creat {format(new Date(plan.createdAt), "dd.MM.yyyy")} · ancorat la {usd(plan.anchorPriceUsd)} · ciclul {plan.cycle}
+                    Creat {format(new Date(plan.createdAt), "dd.MM.yyyy")} · {zoned ? `pe intervale, creat la ${usd(plan.anchorPriceUsd)}` : `ancorat la ${usd(plan.anchorPriceUsd)}`} · ciclul {plan.cycle}
                 </span>
             </div>
 
@@ -150,9 +151,13 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
                         <div className="space-y-4">
                             <div className="flex flex-wrap items-end gap-4 text-sm text-muted">
                                 <label className="space-y-1"><div className="text-xs text-faint">Buget total (USDC)</div><input type="number" step="any" disabled={!isAdmin} value={form.budgetUsd} onChange={(e) => setForm({ ...form, budgetUsd: Number(e.target.value) })} className={inputCls} /></label>
-                                <label className="space-y-1"><div className="text-xs text-faint">Preț minim ($)</div><input type="number" step="any" disabled={!isAdmin} value={form.floorPriceUsd} onChange={(e) => setForm({ ...form, floorPriceUsd: Number(e.target.value) })} className={inputCls} /></label>
-                                <label className="space-y-1"><div className="text-xs text-faint">Pas între niveluri (%)</div><input type="number" step="any" disabled={!isAdmin} value={form.stepPercent} onChange={(e) => setForm({ ...form, stepPercent: Number(e.target.value) })} className={inputCls} /></label>
-                                <label className="space-y-1"><div className="text-xs text-faint">Factor jos/sus</div><input type="number" step="any" disabled={!isAdmin} value={form.skew} onChange={(e) => setForm({ ...form, skew: Number(e.target.value) })} className={inputCls} /></label>
+                                {!zoned && (
+                                    <>
+                                        <label className="space-y-1"><div className="text-xs text-faint">Preț minim ($)</div><input type="number" step="any" disabled={!isAdmin} value={form.floorPriceUsd} onChange={(e) => setForm({ ...form, floorPriceUsd: Number(e.target.value) })} className={inputCls} /></label>
+                                        <label className="space-y-1"><div className="text-xs text-faint">Pas între niveluri (%)</div><input type="number" step="any" disabled={!isAdmin} value={form.stepPercent} onChange={(e) => setForm({ ...form, stepPercent: Number(e.target.value) })} className={inputCls} /></label>
+                                        <label className="space-y-1"><div className="text-xs text-faint">Factor jos/sus</div><input type="number" step="any" disabled={!isAdmin} value={form.skew} onChange={(e) => setForm({ ...form, skew: Number(e.target.value) })} className={inputCls} /></label>
+                                    </>
+                                )}
                                 <label className="space-y-1"><div className="text-xs text-faint">Rezervă USDC liberă</div><input type="number" step="any" disabled={!isAdmin} value={form.reserveUsd} onChange={(e) => setForm({ ...form, reserveUsd: Number(e.target.value) })} className={inputCls} /></label>
                             </div>
                             <div className="flex flex-wrap items-center gap-5 text-sm text-muted">
@@ -162,13 +167,35 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
                             {form.depositToLend && !depositConfigured && <p className="text-xs text-amber-300">Depunerea cere poziția Lend din setările Solana și SOLANA_SWEEP_DESTINATION; una lipsește.</p>}
                             <p className="text-xs text-faint">
                                 Se depune doar SOL-ul cumpărat de plan, rotunjit în jos la 1 zecimală; restul rămâne în portofel pentru retragerea lunară sau depunere manuală.
-                                Factor jos/sus = de câte ori primește mai mult cel mai de jos nivel față de cel mai de sus (1 = sume egale). Ordinele sub $5 sunt eliminate, începând cu cele de sus.
+                                {zoned
+                                    ? `Planul are intervale de preț fixe (nu se pot schimba după creare). Banii fiecărui interval se împart egal între nivelurile lui, iar ordinele sub $${LADDER_ZONE_MIN_ORDER_USD} sunt eliminate, începând cu cele de sus din interval.`
+                                    : "Factor jos/sus = de câte ori primește mai mult cel mai de jos nivel față de cel mai de sus (1 = sume egale). Ordinele sub $5 sunt eliminate, începând cu cele de sus."}
                             </p>
+                            {zoned && plan.zones && (
+                                <div className="overflow-x-auto" data-testid="plan-zones">
+                                    <table className="w-full text-xs text-muted">
+                                        <thead className="text-faint text-left"><tr><th className="py-1 pr-3">Interval</th><th className="pr-3">Procent</th><th className="pr-3">Bani din buget</th><th>Ordine plasate / niveluri</th></tr></thead>
+                                        <tbody>
+                                            {plan.zones.map((z, zi) => {
+                                                const mine = levelRows.filter((l) => l.zone === zi);
+                                                return (
+                                                    <tr key={zi} className="border-t border-white/[0.05]">
+                                                        <td className="py-1 pr-3">{usd(z.topUsd)} → {usd(z.bottomUsd)}</td>
+                                                        <td className="pr-3">{z.percent}%</td>
+                                                        <td className="pr-3">{usd((plan.budgetUsd * z.percent) / 100)}</td>
+                                                        <td>{mine.filter((l) => l.amountUsd > 0).length} / {mine.length}</td>
+                                                    </tr>
+                                                );
+                                            })}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
 
                             {levelRows.length > 0 && (
                                 <div className="overflow-x-auto">
                                     <p className="text-xs text-muted mb-2">
-                                        Interval total: {usd(levelRows[0].price)} → {usd(plan.floorPriceUsd)} · {levelRows.length} niveluri, pas {plan.stepPercent}% · ancorat la {usd(plan.anchorPriceUsd)}
+                                        Interval total: {usd(levelRows[0].price)} → {usd(plan.floorPriceUsd)} · {levelRows.length} niveluri, {zoned ? `la cel mult ${plan.stepPercent}% distanță` : `pas ${plan.stepPercent}%`} · creat la {usd(plan.anchorPriceUsd)}
                                     </p>
                                     <table className="w-full text-xs text-muted">
                                         <thead className="text-faint text-left"><tr><th className="py-1 pr-3">#</th><th className="pr-3">Preț</th><th className="pr-3">Interval de preț</th><th className="pr-3">Față de preț</th><th className="pr-3">Sumă</th><th className="pr-3">SOL estimat</th><th>Stare</th></tr></thead>
@@ -193,7 +220,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
                                 <div className="flex flex-wrap items-center gap-3 border-t border-white/[0.06] pt-3">
                                     <Button size="sm" variant="primary" disabled={pending} onClick={() => act(() => saveLadderPlan(plan.id, form))}>Salvează</Button>
                                     <Button size="sm" variant="secondary" disabled={pending} onClick={() => act(runLadderNow)}>{pending ? "Se rulează..." : "Rulează acum"}</Button>
-                                    {confirmReanchor ? (
+                                    {zoned ? null : confirmReanchor ? (
                                         <>
                                             <Button size="sm" variant="primary" disabled={pending} onClick={() => act(() => reanchorLadder(plan.id))}>Confirm re-ancorare</Button>
                                             <Button size="sm" variant="ghost" onClick={() => setConfirmReanchor(false)}>Renunță</Button>
@@ -287,8 +314,16 @@ export function LadderClient({ data }: { data: LadderPageData }) {
     }, [expanded]);
 
     const basePlan = plans.find((p) => p.plan.status === "ACTIVE") ?? plans[0] ?? null;
-    const [newBudget, setNewBudget] = useState<number>(basePlan ? basePlan.plan.gridLevels * 6 : 0);
+    // The "Adaugă bani" form copies the step from the first active plan that has a normal grid (a zone plan is never the template).
+    const gridBase = plans.find((p) => p.plan.status === "ACTIVE" && !p.plan.zones) ?? plans.find((p) => !p.plan.zones) ?? basePlan;
+    const [newBudget, setNewBudget] = useState<number>(gridBase ? gridBase.plan.gridLevels * 6 : 0);
     const [confirmAdd, setConfirmAdd] = useState(false);
+    const [addMode, setAddMode] = useState<"grid" | "zones">("grid");
+    const [zoneRows, setZoneRows] = useState<{ top: number; bottom: number; percent: number }[]>([
+        { top: 50, bottom: 25, percent: 60 },
+        { top: 25, bottom: 15, percent: 30 },
+        { top: 15, bottom: 5, percent: 10 },
+    ]);
     const [firstForm, setFirstForm] = useState<LadderPlanInput>({ enabled: false, budgetUsd: 300, floorPriceUsd: 7.84, stepPercent: 10, skew: 4, reserveUsd: 0, depositToLend: true });
 
     function act(fn: () => Promise<{ ok: boolean; message: string }>) {
@@ -395,10 +430,38 @@ export function LadderClient({ data }: { data: LadderPageData }) {
 
     // Preview of the next plan (anchored to the current price, same step / minimum / factor as the base plan).
     const addPreview = useMemo(() => {
-        if (!basePlan || !priceNow || !(newBudget >= 5)) return null;
-        const lv = computeLadder({ anchor: priceNow, floor: basePlan.plan.floorPriceUsd, stepPercent: basePlan.plan.stepPercent, skew: basePlan.plan.skew, budgetRemainingUsd: newBudget, priceNow, doneLevels: new Set<number>() }).filter((l) => l.amountUsd > 0);
+        if (!gridBase || !priceNow || !(newBudget >= 5)) return null;
+        const lv = computeLadder({ anchor: priceNow, floor: gridBase.plan.floorPriceUsd, stepPercent: gridBase.plan.stepPercent, skew: gridBase.plan.skew, budgetRemainingUsd: newBudget, priceNow, doneLevels: new Set<number>() }).filter((l) => l.amountUsd > 0);
         return { count: lv.length, min: lv.length ? Math.min(...lv.map((l) => l.amountUsd)) : 0, max: lv.length ? Math.max(...lv.map((l) => l.amountUsd)) : 0, top: lv[0]?.price, bottom: lv[lv.length - 1]?.price };
-    }, [basePlan, priceNow, newBudget]);
+    }, [gridBase, priceNow, newBudget]);
+
+    // Zone mode: the zones as typed, what is wrong with them (if anything) and what the plan would place.
+    const zoneKey = JSON.stringify(zoneRows);
+    const zoneList: LadderZone[] = useMemo(() => (JSON.parse(zoneKey) as { top: number; bottom: number; percent: number }[]).map((r) => ({ topUsd: r.top, bottomUsd: r.bottom, percent: r.percent })), [zoneKey]);
+    const zonePercentTotal = Math.round(zoneRows.reduce((s, r) => s + (Number(r.percent) || 0), 0) * 100) / 100;
+    const zoneError = gridBase ? validateZones(zoneList, gridBase.plan.stepPercent) : "Creează întâi Planul 1.";
+    const zonePreview = useMemo(() => {
+        if (addMode !== "zones" || !gridBase || !priceNow || zoneError || !(newBudget >= 5)) return null;
+        const lv = computeLadder({ anchor: priceNow, floor: Math.min(...zoneList.map((z) => z.bottomUsd)), stepPercent: gridBase.plan.stepPercent, skew: 1, budgetRemainingUsd: newBudget, priceNow, doneLevels: new Set<number>(), zones: zoneList });
+        const sorted = [...zoneList].sort((a, b) => b.topUsd - a.topUsd);
+        const placedTotal = lv.reduce((s, l) => s + l.amountUsd, 0);
+        const rows = sorted.map((z, zi) => {
+            const mine = lv.filter((l) => l.zone === zi);
+            const active = mine.filter((l) => l.amountUsd > 0);
+            const money = active.reduce((s, l) => s + l.amountUsd, 0);
+            return {
+                zone: z,
+                levels: mine.length,
+                orders: active.length,
+                money,
+                share: placedTotal > 0 ? (money / placedTotal) * 100 : 0,
+                perOrder: active.length ? money / active.length : 0,
+                aboveMarket: mine.filter((l) => l.note === "peste prețul curent").length,
+                tooSmall: mine.filter((l) => l.note === "sub suma minimă").length,
+            };
+        });
+        return { rows, orders: lv.filter((l) => l.amountUsd > 0).length, placedTotal };
+    }, [addMode, gridBase, priceNow, zoneError, newBudget, zoneList]);
     const nextNumber = plans.length ? Math.max(...plans.map((p) => p.plan.number)) + 1 : 1;
 
     const visibleLogs = onlyDeposits ? logs.filter((l) => l.message.includes("DEPUNERE ÎN COLATERAL")) : logs;
@@ -505,29 +568,93 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                 </Card>
             )}
 
-            {isAdmin && basePlan && (
+            {isAdmin && basePlan && gridBase && (
                 <Card className="p-5 space-y-3">
                     <h2 className="text-sm font-medium text-foreground">Adaugă bani → {`Plan ${nextNumber}`}</h2>
-                    <p className="text-xs text-faint">
-                        Creează un plan nou, ancorat la prețul curent ({usd(priceNow)}), cu același pas, minim și factor ca {basePlan.plan.name}. Nivelurile lui se intercalează între cele existente. Suma propusă = numărul de niveluri din {basePlan.plan.name} ({basePlan.plan.gridLevels}) × $6; o poți schimba.
-                    </p>
+                    <div className="flex flex-wrap gap-2" role="tablist" aria-label="Cum se așază ordinele">
+                        <Button size="sm" variant={addMode === "grid" ? "primary" : "secondary"} onClick={() => { setAddMode("grid"); setConfirmAdd(false); }}>Ca {gridBase.plan.name} (grilă)</Button>
+                        <Button size="sm" variant={addMode === "zones" ? "primary" : "secondary"} onClick={() => { setAddMode("zones"); setConfirmAdd(false); }}>Pe intervale</Button>
+                    </div>
+                    {addMode === "grid" ? (
+                        <p className="text-xs text-faint">
+                            Creează un plan nou, ancorat la prețul curent ({usd(priceNow)}), cu același pas, minim și factor ca {gridBase.plan.name}. Nivelurile lui se intercalează între cele existente. Suma propusă = numărul de niveluri din {gridBase.plan.name} ({gridBase.plan.gridLevels}) × $6; o poți schimba.
+                        </p>
+                    ) : (
+                        <p className="text-xs text-faint">
+                            Alegi tu intervalele de preț și ce procent din bani primește fiecare. În interval, ordinele sunt la distanțe egale, cel mult cât pasul din {gridBase.plan.name} ({gridBase.plan.stepPercent}%), iar banii intervalului se împart egal între ele. Fiecare ordin are cel puțin ${LADDER_ZONE_MIN_ORDER_USD}. Procentele se aplică la banii rămași, deci după o execuție sumele se reechilibrează puțin. Un nivel peste prețul curent ({usd(priceNow)}) nu se plasează, iar banii lui merg la celelalte niveluri din interval.
+                        </p>
+                    )}
                     <div className="flex flex-wrap items-end gap-4 text-sm text-muted">
                         <label className="space-y-1"><div className="text-xs text-faint">Buget nou (USDC)</div><input type="number" step="any" value={newBudget} onChange={(e) => { setNewBudget(Number(e.target.value)); setConfirmAdd(false); }} className={inputCls} /></label>
-                        {addPreview && (
+                        {addMode === "grid" && addPreview && (
                             <div className="text-xs text-faint">
                                 {addPreview.count} ordine, ${addPreview.min.toFixed(2)}–${addPreview.max.toFixed(2)} fiecare, de la {usd(addPreview.top)} la {usd(addPreview.bottom)}.
                                 {usdcFree !== null && newBudget > usdcFree ? <span className="text-amber-300"> USDC-ul liber ({usd(usdcFree)}) e mai mic decât bugetul; se plasează doar ce încape.</span> : null}
                             </div>
                         )}
                     </div>
+
+                    {addMode === "zones" && (
+                        <div className="space-y-3" data-testid="zone-editor">
+                            <div className="space-y-2">
+                                <div className="hidden sm:grid grid-cols-[2rem_7rem_7rem_6rem_1fr_2rem] gap-2 text-xs text-faint">
+                                    <span /><span>De la ($)</span><span>Până la ($)</span><span>% din bani</span><span>Din buget</span><span />
+                                </div>
+                                {zoneRows.map((r, i) => (
+                                    <div key={i} className="grid grid-cols-[2rem_1fr_1fr_1fr] sm:grid-cols-[2rem_7rem_7rem_6rem_1fr_2rem] items-center gap-2 text-sm text-muted" data-testid="zone-row">
+                                        <span className="text-xs text-faint">{i + 1}.</span>
+                                        <input aria-label={`Interval ${i + 1}: de la`} type="number" step="any" value={r.top} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, top: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={inputCls} />
+                                        <input aria-label={`Interval ${i + 1}: până la`} type="number" step="any" value={r.bottom} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, bottom: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={inputCls} />
+                                        <input aria-label={`Interval ${i + 1}: procent`} type="number" step="any" value={r.percent} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, percent: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={inputCls} />
+                                        <span className="col-span-4 sm:col-span-1 text-xs text-faint">{newBudget > 0 ? usd((newBudget * (Number(r.percent) || 0)) / 100) : "—"}</span>
+                                        <button type="button" aria-label={`Șterge intervalul ${i + 1}`} disabled={zoneRows.length <= 1} onClick={() => { setZoneRows(zoneRows.filter((_, j) => j !== i)); setConfirmAdd(false); }} className="text-faint hover:text-red-300 disabled:opacity-30 justify-self-end"><X className="h-4 w-4" /></button>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3">
+                                <Button size="sm" variant="secondary" disabled={zoneRows.length >= LADDER_MAX_ZONES} onClick={() => { const last = zoneRows[zoneRows.length - 1]; setZoneRows([...zoneRows, { top: last ? last.bottom : 0, bottom: 0, percent: 0 }]); setConfirmAdd(false); }}>+ Interval</Button>
+                                <span className={cn("text-xs", Math.abs(zonePercentTotal - 100) <= 0.01 ? "text-emerald-300" : "text-amber-300")} data-testid="zone-total">Total procente: {zonePercentTotal}%{Math.abs(zonePercentTotal - 100) <= 0.01 ? "" : zonePercentTotal < 100 ? ` (mai lipsesc ${Math.round((100 - zonePercentTotal) * 100) / 100}%)` : ` (cu ${Math.round((zonePercentTotal - 100) * 100) / 100}% peste)`}</span>
+                            </div>
+                            {zoneError && <p className="text-xs text-red-300" data-testid="zone-error">{zoneError}</p>}
+                            {zonePreview && (
+                                <div className="overflow-x-auto" data-testid="zone-preview">
+                                    <table className="w-full text-xs text-muted">
+                                        <thead className="text-faint text-left"><tr><th className="py-1 pr-3">Interval</th><th className="pr-3">% cerut → efectiv</th><th className="pr-3">Ordine</th><th className="pr-3">Bani</th><th>Observații</th></tr></thead>
+                                        <tbody>
+                                            {zonePreview.rows.map((r, i) => (
+                                                <tr key={i} className="border-t border-white/[0.05]">
+                                                    <td className="py-1 pr-3">{usd(r.zone.topUsd)} → {usd(r.zone.bottomUsd)}</td>
+                                                    <td className="pr-3">{r.zone.percent}% → {r.share.toFixed(1)}%</td>
+                                                    <td className="pr-3">{r.orders}{r.orders ? ` × ${usd(r.perOrder)}` : ""}</td>
+                                                    <td className="pr-3">{usd(r.money)}</td>
+                                                    <td className="text-amber-300">
+                                                        {[
+                                                            r.orders === 0 ? (r.aboveMarket === r.levels ? "tot intervalul e peste prețul curent" : `sub $${LADDER_ZONE_MIN_ORDER_USD} pe ordin: nu primește ordine`) : null,
+                                                            r.orders > 0 && r.aboveMarket > 0 ? `${r.aboveMarket} niveluri peste prețul curent` : null,
+                                                            r.orders > 0 && r.tooSmall > 0 ? `${r.tooSmall} din ${r.levels} niveluri scoase (sub $${LADDER_ZONE_MIN_ORDER_USD} pe ordin)` : null,
+                                                        ].filter(Boolean).join(" · ")}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                    <p className="mt-2 text-xs text-faint">
+                                        Total: {zonePreview.orders} ordine, {usd(zonePreview.placedTotal)} din {usd(newBudget)}.
+                                        {usdcFree !== null && newBudget > usdcFree ? <span className="text-amber-300"> USDC-ul liber ({usd(usdcFree)}) e mai mic decât bugetul; se plasează doar ce încape.</span> : null}
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     <div className="flex flex-wrap items-center gap-3">
                         {confirmAdd ? (
                             <>
-                                <Button size="sm" variant="primary" disabled={pending} onClick={() => act(() => addLadderPlan({ budgetUsd: newBudget }))}>{pending ? "Se creează..." : `Confirm: creează Plan ${nextNumber} și plasează ordinele`}</Button>
+                                <Button size="sm" variant="primary" disabled={pending} onClick={() => act(() => addLadderPlan(addMode === "zones" ? { budgetUsd: newBudget, zones: zoneList } : { budgetUsd: newBudget }))}>{pending ? "Se creează..." : `Confirm: creează Plan ${nextNumber} și plasează ordinele`}</Button>
                                 <Button size="sm" variant="ghost" onClick={() => setConfirmAdd(false)}>Renunță</Button>
                             </>
                         ) : (
-                            <Button size="sm" variant="secondary" disabled={pending || !(newBudget >= 5)} onClick={() => setConfirmAdd(true)}>Adaugă bani (plan nou)</Button>
+                            <Button size="sm" variant="secondary" disabled={pending || !(newBudget >= 5) || (addMode === "zones" && (!!zoneError || !zonePreview || zonePreview.orders === 0))} onClick={() => setConfirmAdd(true)}>Adaugă bani (plan nou)</Button>
                         )}
                         {message && <span className={cn("text-sm break-words", message.ok ? "text-muted" : "text-red-300")}>{message.text}</span>}
                     </div>

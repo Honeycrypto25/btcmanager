@@ -5,10 +5,25 @@
  * Weights: the highest level has weight 1, the lowest `skew` (exponential in between), so more money
  * goes to the low prices. A fixed budget is split across the levels that are still eligible
  * (not filled in this cycle and clearly below the market), by their weights.
+ *
+ * Zone mode (optional): instead of one geometric grid the plan has price zones, each with a top, a bottom and a
+ * share (%) of the money. Inside a zone the levels are evenly spaced (ratio) from top to bottom, at most one step
+ * apart, and the zone's money is split equally between its levels. Zones that have no eligible level left give
+ * their share to the others.
  */
 
 export const LADDER_MIN_ORDER_USD = 5; // Jupiter Trigger minimum
 export const LADDER_BELOW_MARKET = 0.995; // a level must be at least 0.5% under the market, or the order would fill at once
+
+export interface LadderZone {
+    topUsd: number;
+    bottomUsd: number;
+    percent: number; // share of the plan's money, 0-100
+}
+
+export const LADDER_ZONE_MIN_ORDER_USD = 6; // zone plans keep a margin of $1 over Jupiter's $5 minimum
+export const LADDER_MAX_ZONES = 8;
+export const LADDER_MAX_ZONE_LEVELS = 60; // total, to keep the number of Jupiter orders reasonable
 
 export interface LadderLevel {
     index: number; // 1 = highest level
@@ -17,6 +32,7 @@ export interface LadderLevel {
     eligible: boolean;
     amountUsd: number; // 0 when not eligible / dropped
     note: string | null;
+    zone: number | null; // 0-based zone (zone mode only), highest zone first
 }
 
 export interface LadderInput {
@@ -28,6 +44,8 @@ export interface LadderInput {
     priceNow: number;
     doneLevels: Set<number>;
     minOrderUsd?: number;
+    /** When set (and valid), the plan is in zone mode and anchor / floor / skew are ignored. */
+    zones?: LadderZone[] | null;
 }
 
 const round4 = (n: number) => Math.round(n * 10000) / 10000;
@@ -50,7 +68,66 @@ export function buildGrid(anchor: number, floor: number, stepPercent: number, sk
     }));
 }
 
+/** Coerces a stored JSON value into zones (highest first); null when it is not a usable zone list. */
+export function parseZones(raw: unknown): LadderZone[] | null {
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const out: LadderZone[] = [];
+    for (const z of raw) {
+        const r = z as Record<string, unknown> | null;
+        const top = Number(r?.topUsd);
+        const bottom = Number(r?.bottomUsd);
+        const percent = Number(r?.percent);
+        if (!(top > 0) || !(bottom > 0) || !(top > bottom) || !(percent > 0)) return null;
+        out.push({ topUsd: top, bottomUsd: bottom, percent });
+    }
+    return out.sort((a, b) => b.topUsd - a.topUsd);
+}
+
+/** Levels per zone: from the top down to the bottom, evenly spaced (same ratio), never more than one step apart. */
+export function buildZoneGrid(zones: LadderZone[], stepPercent: number): { index: number; price: number; weight: number; zone: number }[] {
+    const f = 1 - stepPercent / 100;
+    if (!(f > 0 && f < 1) || zones.length === 0) return [];
+    const sorted = [...zones].sort((a, b) => b.topUsd - a.topUsd);
+    const out: { index: number; price: number; weight: number; zone: number }[] = [];
+    let last = Infinity;
+    sorted.forEach((z, zi) => {
+        const n = Math.min(400, Math.ceil(Math.log(z.bottomUsd / z.topUsd) / Math.log(f) - 1e-9) + 1); // 400 is only a runaway guard; validateZones refuses more than LADDER_MAX_ZONE_LEVELS
+        const ratio = n > 1 ? Math.pow(z.bottomUsd / z.topUsd, 1 / (n - 1)) : 1;
+        const prices: number[] = [];
+        for (let j = 0; j < n; j++) prices.push(round4(j === n - 1 ? z.bottomUsd : z.topUsd * Math.pow(ratio, j)));
+        // a zone that starts exactly where the previous one ended shares that price: keep it once
+        const own = prices.filter((p) => !(Number.isFinite(last) && Math.abs(p - last) <= last * 0.001));
+        own.forEach((price) => out.push({ index: out.length + 1, price, weight: z.percent / own.length, zone: zi }));
+        if (own.length) last = own[own.length - 1];
+    });
+    return out;
+}
+
+/** Human-readable problem with a zone list, or null when it is fine. Used by the form and by the server. */
+export function validateZones(zones: LadderZone[], stepPercent: number): string | null {
+    if (!Array.isArray(zones) || zones.length === 0) return "Adaugă cel puțin un interval.";
+    if (zones.length > LADDER_MAX_ZONES) return `Cel mult ${LADDER_MAX_ZONES} intervale.`;
+    for (const [i, z] of zones.entries()) {
+        if (!(Number.isFinite(z.topUsd) && Number.isFinite(z.bottomUsd) && Number.isFinite(z.percent))) return `Intervalul ${i + 1}: completează toate câmpurile.`;
+        if (!(z.bottomUsd > 0)) return `Intervalul ${i + 1}: prețul de jos trebuie să fie pozitiv.`;
+        if (!(z.topUsd > z.bottomUsd)) return `Intervalul ${i + 1}: prețul de sus trebuie să fie mai mare decât cel de jos.`;
+        if (!(z.percent > 0 && z.percent <= 100)) return `Intervalul ${i + 1}: procentul trebuie să fie între 0 și 100.`;
+    }
+    const sorted = [...zones].sort((a, b) => b.topUsd - a.topUsd);
+    for (let i = 1; i < sorted.length; i++) {
+        if (sorted[i].topUsd > sorted[i - 1].bottomUsd + 1e-9) return `Intervalele ${usdTxt(sorted[i - 1].topUsd)}–${usdTxt(sorted[i - 1].bottomUsd)} și ${usdTxt(sorted[i].topUsd)}–${usdTxt(sorted[i].bottomUsd)} se suprapun.`;
+    }
+    const total = zones.reduce((s, z) => s + z.percent, 0);
+    if (Math.abs(total - 100) > 0.01) return `Procentele fac ${Math.round(total * 100) / 100}%; trebuie să facă 100%.`;
+    if (!(stepPercent >= 2 && stepPercent <= 50)) return "Pasul trebuie să fie între 2% și 50%.";
+    if (buildZoneGrid(zones, stepPercent).length > LADDER_MAX_ZONE_LEVELS) return `Prea multe niveluri (peste ${LADDER_MAX_ZONE_LEVELS}). Restrânge intervalele sau folosește un plan cu pas mai mare.`;
+    return null;
+}
+
+const usdTxt = (n: number) => `$${Math.round(n * 100) / 100}`;
+
 export function computeLadder(inp: LadderInput): LadderLevel[] {
+    if (inp.zones && inp.zones.length > 0) return computeZoneLadder(inp, inp.zones);
     const minOrder = inp.minOrderUsd ?? LADDER_MIN_ORDER_USD;
     const grid = buildGrid(inp.anchor, inp.floor, inp.stepPercent, inp.skew);
     const levels: LadderLevel[] = grid.map((g) => {
@@ -63,6 +140,7 @@ export function computeLadder(inp: LadderInput): LadderLevel[] {
             eligible: !done && !above,
             amountUsd: 0,
             note: done ? "executat" : above ? "peste prețul curent" : null,
+            zone: null,
         };
     });
 
@@ -86,6 +164,50 @@ export function computeLadder(inp: LadderInput): LadderLevel[] {
         smallest.eligible = false;
         smallest.note = "sub suma minimă";
         active = active.filter((l) => l !== smallest);
+    }
+    return levels;
+}
+
+function computeZoneLadder(inp: LadderInput, zones: LadderZone[]): LadderLevel[] {
+    const minOrder = inp.minOrderUsd ?? LADDER_ZONE_MIN_ORDER_USD;
+    const sorted = [...zones].sort((a, b) => b.topUsd - a.topUsd);
+    const grid = buildZoneGrid(sorted, inp.stepPercent);
+    const levels: LadderLevel[] = grid.map((g) => {
+        const done = inp.doneLevels.has(g.index);
+        const above = g.price >= inp.priceNow * LADDER_BELOW_MARKET;
+        return {
+            index: g.index,
+            price: g.price,
+            weight: g.weight,
+            eligible: !done && !above,
+            amountUsd: 0,
+            note: done ? "executat" : above ? "peste prețul curent" : null,
+            zone: g.zone,
+        };
+    });
+
+    const budget = Math.max(0, inp.budgetRemainingUsd);
+    let active = levels.filter((l) => l.eligible);
+    // A zone's share is split equally between its eligible levels; a zone with none left gives its share to the others.
+    // While some order is under the minimum, the zone with the smallest orders loses its shallowest level.
+    for (;;) {
+        if (active.length === 0) break;
+        const perZone = new Map<number, number>();
+        for (const l of active) perZone.set(l.zone as number, (perZone.get(l.zone as number) ?? 0) + 1);
+        let pctSum = 0;
+        for (const zi of perZone.keys()) pctSum += sorted[zi].percent;
+        const amountOf = (l: LadderLevel) => (budget * (sorted[l.zone as number].percent / pctSum)) / (perZone.get(l.zone as number) as number);
+        let lowest = active[0];
+        for (const l of active) if (amountOf(l) < amountOf(lowest)) lowest = l;
+        if (floorCents(amountOf(lowest)) >= minOrder) {
+            for (const l of active) l.amountUsd = floorCents(amountOf(l));
+            break;
+        }
+        const sameZone = active.filter((l) => l.zone === lowest.zone);
+        const shallowest = sameZone.reduce((a, b) => (b.price > a.price ? b : a));
+        shallowest.eligible = false;
+        shallowest.note = "sub suma minimă";
+        active = active.filter((l) => l !== shallowest);
     }
     return levels;
 }

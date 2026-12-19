@@ -1084,6 +1084,8 @@ model SolanaLadderPlan {
   cycle          Int     @default(1) // bumped when the grid is re-anchored
   reserveUsd     Decimal @default(0) @db.Decimal(12, 2) // USDC always left free in the wallet (never put in orders)
   depositToLend  Boolean @default(true) // after a fill, deposit the SOL as collateral (same position as the monthly sweep)
+  // Optional price zones [{ topUsd, bottomUsd, percent }]. When set, the plan uses them instead of anchor/floor/skew.
+  zones          Json?
 
   lastRunAt     DateTime?
   lastRunStatus String? // "ok" | "error"
