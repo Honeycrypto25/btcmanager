@@ -17,7 +17,7 @@ import {
     type LadderPlanView,
     type LadderPlanInput,
 } from "@/app/actions/solana-ladder";
-import { computeLadder, validateZones, LADDER_MAX_ZONES, LADDER_ZONE_MIN_ORDER_USD, type LadderZone } from "@/lib/solana/ladder-levels";
+import { computeLadder, layoutZones, validateZones, zoneNaturalLevels, LADDER_MAX_ZONES, LADDER_ZONE_MIN_ORDER_USD, type LadderZone } from "@/lib/solana/ladder-levels";
 import { NearestOrdersCards, type NearOrder } from "@/components/ui/NearestOrdersCards";
 
 const usd = (n: number | null | undefined, d = 2) => (n === null || n === undefined ? "—" : `$${n.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })}`);
@@ -27,6 +27,59 @@ const GREY = "#6b7280";
 const FOCUS_GREEN = "#22c55e";
 
 type Msg = { ok: boolean; text: string } | null;
+
+interface TipLevel {
+    price: number;
+    amountUsd: number;
+    note: string | null;
+}
+
+/** Hover / focus / tap tooltip listing a zone's orders (price and amount). Fixed position, so scrolling tables never clip it. */
+function useLevelTip() {
+    const [tip, setTip] = useState<{ x: number; y: number; title: string; levels: TipLevel[] } | null>(null);
+    const bind = (title: string, levels: TipLevel[]) => ({
+        tabIndex: 0,
+        onMouseEnter: (e: React.MouseEvent) => setTip({ x: e.clientX, y: e.clientY, title, levels }),
+        onMouseMove: (e: React.MouseEvent) => setTip((t) => (t ? { ...t, x: e.clientX, y: e.clientY } : t)),
+        onMouseLeave: () => setTip(null),
+        onFocus: (e: React.FocusEvent<HTMLElement>) => {
+            const r = e.currentTarget.getBoundingClientRect();
+            setTip({ x: r.left + 24, y: r.bottom - 8, title, levels });
+        },
+        onBlur: () => setTip(null),
+        // touch screens have no hover: a tap opens it, the next tap closes it
+        onClick: (e: React.MouseEvent) => {
+            if (typeof window !== "undefined" && window.matchMedia?.("(hover: none)").matches) setTip((t) => (t ? null : { x: e.clientX, y: e.clientY, title, levels }));
+        },
+    });
+    let node: React.ReactNode = null;
+    if (tip) {
+        const placed = tip.levels.filter((l) => l.amountUsd > 0);
+        const total = placed.reduce((sum, l) => sum + l.amountUsd, 0);
+        const height = 70 + tip.levels.length * 18;
+        const left = Math.max(8, Math.min(tip.x + 14, (typeof window !== "undefined" ? window.innerWidth : 1200) - 300));
+        const below = tip.y + 16;
+        const top = typeof window !== "undefined" && below + height > window.innerHeight ? Math.max(8, tip.y - height - 8) : below;
+        node = (
+            <div role="tooltip" data-testid="level-tip" className="pointer-events-none fixed z-50 w-72 rounded-lg border border-border bg-[#111] p-3 text-xs text-muted shadow-xl" style={{ left, top }}>
+                <div className="mb-1 text-foreground">{tip.title}</div>
+                <table className="w-full">
+                    <tbody>
+                        {tip.levels.map((l, i) => (
+                            <tr key={i} className={l.amountUsd > 0 ? "" : "text-faint"}>
+                                <td className="pr-2 py-0.5">{usd(l.price)}</td>
+                                <td className="pr-2 text-right">{l.amountUsd > 0 ? usd(l.amountUsd) : "—"}</td>
+                                <td className="text-right">{l.amountUsd > 0 ? `≈ ${sol(l.amountUsd / l.price)} SOL` : l.note ?? "inactiv"}</td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+                <div className="mt-1 border-t border-white/10 pt-1 text-foreground">{placed.length} ordine · {usd(total)}</div>
+            </div>
+        );
+    }
+    return { bind, node };
+}
 
 interface PriceRow {
     day: string;
@@ -96,6 +149,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
     });
     const cancelled = plan.status === "CANCELLED";
     const zoned = !!plan.zones && plan.zones.length > 0;
+    const zoneTip = useLevelTip();
 
     function act(fn: () => Promise<{ ok: boolean; message: string }>) {
         setMessage(null);
@@ -168,7 +222,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
                             <p className="text-xs text-faint">
                                 Se depune doar SOL-ul cumpărat de plan, rotunjit în jos la 1 zecimală; restul rămâne în portofel pentru retragerea lunară sau depunere manuală.
                                 {zoned
-                                    ? `Planul are intervale de preț fixe (nu se pot schimba după creare). Banii fiecărui interval se împart egal între nivelurile lui, iar ordinele sub $${LADDER_ZONE_MIN_ORDER_USD} sunt eliminate, începând cu cele de sus din interval.`
+                                    ? `Planul are intervale de preț fixe (nu se pot schimba după creare). Banii fiecărui interval se împart egal între nivelurile lui, iar numărul de niveluri a fost ales la creare ca fiecare ordin să aibă cel puțin $${LADDER_ZONE_MIN_ORDER_USD}.`
                                     : "Factor jos/sus = de câte ori primește mai mult cel mai de jos nivel față de cel mai de sus (1 = sume egale). Ordinele sub $5 sunt eliminate, începând cu cele de sus."}
                             </p>
                             {zoned && plan.zones && (
@@ -179,7 +233,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
                                             {plan.zones.map((z, zi) => {
                                                 const mine = levelRows.filter((l) => l.zone === zi);
                                                 return (
-                                                    <tr key={zi} className="border-t border-white/[0.05]">
+                                                    <tr key={zi} {...zoneTip.bind(`Interval ${usd(z.topUsd)} → ${usd(z.bottomUsd)} · ${z.percent}%`, mine.map((l) => ({ price: l.price, amountUsd: l.amountUsd, note: l.note })))} className="border-t border-white/[0.05] cursor-help hover:bg-white/[0.04] focus:bg-white/[0.04] focus:outline-none" data-testid="plan-zone-row">
                                                         <td className="py-1 pr-3">{usd(z.topUsd)} → {usd(z.bottomUsd)}</td>
                                                         <td className="pr-3">{z.percent}%</td>
                                                         <td className="pr-3">{usd((plan.budgetUsd * z.percent) / 100)}</td>
@@ -189,6 +243,7 @@ function PlanCard({ view, priceNow, isAdmin, depositConfigured, onOpenChart }: {
                                             })}
                                         </tbody>
                                     </table>
+                                    {zoneTip.node}
                                 </div>
                             )}
 
@@ -440,10 +495,13 @@ export function LadderClient({ data }: { data: LadderPageData }) {
     const zoneList: LadderZone[] = useMemo(() => (JSON.parse(zoneKey) as { top: number; bottom: number; percent: number }[]).map((r) => ({ topUsd: r.top, bottomUsd: r.bottom, percent: r.percent })), [zoneKey]);
     const zonePercentTotal = Math.round(zoneRows.reduce((s, r) => s + (Number(r.percent) || 0), 0) * 100) / 100;
     const zoneError = gridBase ? validateZones(zoneList, gridBase.plan.stepPercent) : "Creează întâi Planul 1.";
+    const previewTip = useLevelTip();
     const zonePreview = useMemo(() => {
         if (addMode !== "zones" || !gridBase || !priceNow || zoneError || !(newBudget >= 5)) return null;
-        const lv = computeLadder({ anchor: priceNow, floor: Math.min(...zoneList.map((z) => z.bottomUsd)), stepPercent: gridBase.plan.stepPercent, skew: 1, budgetRemainingUsd: newBudget, priceNow, doneLevels: new Set<number>(), zones: zoneList });
-        const sorted = [...zoneList].sort((a, b) => b.topUsd - a.topUsd);
+        // the same layout the server stores when the plan is created: how many levels each zone gets for this budget
+        const laidOut = layoutZones(zoneList, gridBase.plan.stepPercent, newBudget);
+        const lv = computeLadder({ anchor: priceNow, floor: Math.min(...zoneList.map((z) => z.bottomUsd)), stepPercent: gridBase.plan.stepPercent, skew: 1, budgetRemainingUsd: newBudget, priceNow, doneLevels: new Set<number>(), zones: laidOut });
+        const sorted = laidOut;
         const placedTotal = lv.reduce((s, l) => s + l.amountUsd, 0);
         const rows = sorted.map((z, zi) => {
             const mine = lv.filter((l) => l.zone === zi);
@@ -452,12 +510,14 @@ export function LadderClient({ data }: { data: LadderPageData }) {
             return {
                 zone: z,
                 levels: mine.length,
+                natural: z.maxLevels ?? zoneNaturalLevels(z, gridBase.plan.stepPercent),
                 orders: active.length,
                 money,
                 share: placedTotal > 0 ? (money / placedTotal) * 100 : 0,
                 perOrder: active.length ? money / active.length : 0,
                 aboveMarket: mine.filter((l) => l.note === "peste prețul curent").length,
                 tooSmall: mine.filter((l) => l.note === "sub suma minimă").length,
+                list: mine.map((l) => ({ price: l.price, amountUsd: l.amountUsd, note: l.note })),
             };
         });
         return { rows, orders: lv.filter((l) => l.amountUsd > 0).length, placedTotal };
@@ -467,6 +527,8 @@ export function LadderClient({ data }: { data: LadderPageData }) {
     const visibleLogs = onlyDeposits ? logs.filter((l) => l.message.includes("DEPUNERE ÎN COLATERAL")) : logs;
     const depositConfigured = data.lendConfigured;
     const inputCls = "w-28 bg-white/[0.04] border border-border rounded-lg p-1.5 text-foreground text-sm focus:outline-none focus:border-primary";
+    // the zone rows live in grid columns: the input fills its column instead of having a fixed width that spills into the next one
+    const zoneCls = "w-full min-w-0 bg-white/[0.04] border border-border rounded-lg p-1.5 text-foreground text-sm focus:outline-none focus:border-primary";
 
     return (
         <div className="space-y-6">
@@ -581,7 +643,7 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                         </p>
                     ) : (
                         <p className="text-xs text-faint">
-                            Alegi tu intervalele de preț și ce procent din bani primește fiecare. În interval, ordinele sunt la distanțe egale, cel mult cât pasul din {gridBase.plan.name} ({gridBase.plan.stepPercent}%), iar banii intervalului se împart egal între ele. Fiecare ordin are cel puțin ${LADDER_ZONE_MIN_ORDER_USD}. Procentele se aplică la banii rămași, deci după o execuție sumele se reechilibrează puțin. Un nivel peste prețul curent ({usd(priceNow)}) nu se plasează, iar banii lui merg la celelalte niveluri din interval.
+                            Alegi tu intervalele de preț și ce procent din bani primește fiecare. În interval, ordinele sunt la distanțe egale, cel mult cât pasul din {gridBase.plan.name} ({gridBase.plan.stepPercent}%), iar banii intervalului se împart egal între ele. Fiecare ordin are cel puțin ${LADDER_ZONE_MIN_ORDER_USD}: dacă banii unui interval nu ajung pentru toate nivelurile, are mai puține ordine, dar întinse pe tot intervalul, de sus până jos. Procentele se aplică la banii rămași, deci după o execuție sumele se reechilibrează puțin. Un nivel peste prețul curent ({usd(priceNow)}) nu se plasează, iar banii lui merg la celelalte niveluri din interval.
                         </p>
                     )}
                     <div className="flex flex-wrap items-end gap-4 text-sm text-muted">
@@ -597,16 +659,16 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                     {addMode === "zones" && (
                         <div className="space-y-3" data-testid="zone-editor">
                             <div className="space-y-2">
-                                <div className="hidden sm:grid grid-cols-[2rem_7rem_7rem_6rem_1fr_2rem] gap-2 text-xs text-faint">
-                                    <span /><span>De la ($)</span><span>Până la ($)</span><span>% din bani</span><span>Din buget</span><span />
+                                <div className="hidden sm:grid grid-cols-[2rem_7rem_7rem_7rem_1fr_2rem] gap-2 text-xs text-faint">
+                                    <span /><span>De la ($)</span><span>Până la ($)</span><span>% din bani</span><span className="sm:pl-2">Din buget</span><span />
                                 </div>
                                 {zoneRows.map((r, i) => (
-                                    <div key={i} className="grid grid-cols-[2rem_1fr_1fr_1fr] sm:grid-cols-[2rem_7rem_7rem_6rem_1fr_2rem] items-center gap-2 text-sm text-muted" data-testid="zone-row">
+                                    <div key={i} className="grid grid-cols-[2rem_1fr_1fr_1fr] sm:grid-cols-[2rem_7rem_7rem_7rem_1fr_2rem] items-center gap-2 text-sm text-muted" data-testid="zone-row">
                                         <span className="text-xs text-faint">{i + 1}.</span>
-                                        <input aria-label={`Interval ${i + 1}: de la`} type="number" step="any" value={r.top} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, top: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={inputCls} />
-                                        <input aria-label={`Interval ${i + 1}: până la`} type="number" step="any" value={r.bottom} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, bottom: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={inputCls} />
-                                        <input aria-label={`Interval ${i + 1}: procent`} type="number" step="any" value={r.percent} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, percent: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={inputCls} />
-                                        <span className="col-span-4 sm:col-span-1 text-xs text-faint">{newBudget > 0 ? usd((newBudget * (Number(r.percent) || 0)) / 100) : "—"}</span>
+                                        <input aria-label={`Interval ${i + 1}: de la`} type="number" step="any" value={r.top} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, top: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={zoneCls} />
+                                        <input aria-label={`Interval ${i + 1}: până la`} type="number" step="any" value={r.bottom} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, bottom: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={zoneCls} />
+                                        <input aria-label={`Interval ${i + 1}: procent`} type="number" step="any" value={r.percent} onChange={(e) => { setZoneRows(zoneRows.map((x, j) => (j === i ? { ...x, percent: Number(e.target.value) } : x))); setConfirmAdd(false); }} className={zoneCls} />
+                                        <span className="col-span-4 sm:col-span-1 sm:pl-2 text-xs text-faint">{newBudget > 0 ? usd((newBudget * (Number(r.percent) || 0)) / 100) : "—"}</span>
                                         <button type="button" aria-label={`Șterge intervalul ${i + 1}`} disabled={zoneRows.length <= 1} onClick={() => { setZoneRows(zoneRows.filter((_, j) => j !== i)); setConfirmAdd(false); }} className="text-faint hover:text-red-300 disabled:opacity-30 justify-self-end"><X className="h-4 w-4" /></button>
                                     </div>
                                 ))}
@@ -622,14 +684,17 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                                         <thead className="text-faint text-left"><tr><th className="py-1 pr-3">Interval</th><th className="pr-3">% cerut → efectiv</th><th className="pr-3">Ordine</th><th className="pr-3">Bani</th><th>Observații</th></tr></thead>
                                         <tbody>
                                             {zonePreview.rows.map((r, i) => (
-                                                <tr key={i} className="border-t border-white/[0.05]">
+                                                <tr key={i} {...previewTip.bind(`Interval ${usd(r.zone.topUsd)} → ${usd(r.zone.bottomUsd)} · ${r.zone.percent}%`, r.list)} className="border-t border-white/[0.05] cursor-help hover:bg-white/[0.04] focus:bg-white/[0.04] focus:outline-none" data-testid="zone-preview-row">
                                                     <td className="py-1 pr-3">{usd(r.zone.topUsd)} → {usd(r.zone.bottomUsd)}</td>
                                                     <td className="pr-3">{r.zone.percent}% → {r.share.toFixed(1)}%</td>
                                                     <td className="pr-3">{r.orders}{r.orders ? ` × ${usd(r.perOrder)}` : ""}</td>
                                                     <td className="pr-3">{usd(r.money)}</td>
                                                     <td className="text-amber-300">
                                                         {[
-                                                            r.orders === 0 ? (r.aboveMarket === r.levels ? "tot intervalul e peste prețul curent" : `sub $${LADDER_ZONE_MIN_ORDER_USD} pe ordin: nu primește ordine`) : null,
+                                                            r.levels === 0 ? `banii intervalului nu ajung nici pentru un ordin de $${LADDER_ZONE_MIN_ORDER_USD}: nu primește ordine, procentul lui merge la celelalte intervale` : null,
+                                                            r.levels > 0 && r.orders === 0 && r.aboveMarket === r.levels ? "tot intervalul e peste prețul curent" : null,
+                                                            r.levels > 1 && r.levels < r.natural ? `${r.levels} ordine în loc de ${r.natural}, întinse pe tot intervalul (minim $${LADDER_ZONE_MIN_ORDER_USD} pe ordin)` : null,
+                                                            r.levels === 1 && r.natural > 1 ? `1 ordin în loc de ${r.natural}, la prețul de jos al intervalului (minim $${LADDER_ZONE_MIN_ORDER_USD} pe ordin)` : null,
                                                             r.orders > 0 && r.aboveMarket > 0 ? `${r.aboveMarket} niveluri peste prețul curent` : null,
                                                             r.orders > 0 && r.tooSmall > 0 ? `${r.tooSmall} din ${r.levels} niveluri scoase (sub $${LADDER_ZONE_MIN_ORDER_USD} pe ordin)` : null,
                                                         ].filter(Boolean).join(" · ")}
@@ -638,8 +703,9 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                                             ))}
                                         </tbody>
                                     </table>
+                                    {previewTip.node}
                                     <p className="mt-2 text-xs text-faint">
-                                        Total: {zonePreview.orders} ordine, {usd(zonePreview.placedTotal)} din {usd(newBudget)}.
+                                        Total: {zonePreview.orders} ordine, {usd(zonePreview.placedTotal)} din {usd(newBudget)}. Treci cu mouse-ul peste un interval ca să vezi ordinele lui.
                                         {usdcFree !== null && newBudget > usdcFree ? <span className="text-amber-300"> USDC-ul liber ({usd(usdcFree)}) e mai mic decât bugetul; se plasează doar ce încape.</span> : null}
                                     </p>
                                 </div>

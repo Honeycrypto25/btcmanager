@@ -8,8 +8,10 @@
  *
  * Zone mode (optional): instead of one geometric grid the plan has price zones, each with a top, a bottom and a
  * share (%) of the money. Inside a zone the levels are evenly spaced (ratio) from top to bottom, at most one step
- * apart, and the zone's money is split equally between its levels. Zones that have no eligible level left give
- * their share to the others.
+ * apart, and the zone's money is split equally between its levels. When a zone's money cannot pay for all of those
+ * levels (minimum order), it gets fewer levels, still spread over the whole zone from top to bottom (see layoutZones);
+ * that count is decided once, when the plan is created, and stored in the zone (`levels`) so the grid never moves.
+ * Zones that have no eligible level left give their share to the others.
  */
 
 export const LADDER_MIN_ORDER_USD = 5; // Jupiter Trigger minimum
@@ -19,6 +21,10 @@ export interface LadderZone {
     topUsd: number;
     bottomUsd: number;
     percent: number; // share of the plan's money, 0-100
+    /** Number of levels chosen when the plan was created (0 = the zone gets none). Missing = as many as the step gives. */
+    levels?: number;
+    /** Only set by layoutZones, for the preview (what the step alone would give). Never stored. */
+    maxLevels?: number;
 }
 
 export const LADDER_ZONE_MIN_ORDER_USD = 6; // zone plans keep a margin of $1 over Jupiter's $5 minimum
@@ -78,9 +84,55 @@ export function parseZones(raw: unknown): LadderZone[] | null {
         const bottom = Number(r?.bottomUsd);
         const percent = Number(r?.percent);
         if (!(top > 0) || !(bottom > 0) || !(top > bottom) || !(percent > 0)) return null;
-        out.push({ topUsd: top, bottomUsd: bottom, percent });
+        const lv = Number(r?.levels);
+        out.push(Number.isInteger(lv) && lv >= 0 ? { topUsd: top, bottomUsd: bottom, percent, levels: lv } : { topUsd: top, bottomUsd: bottom, percent });
     }
     return out.sort((a, b) => b.topUsd - a.topUsd);
+}
+
+/**
+ * How many orders a zone has when nothing limits it: one step apart at most. A zone that starts exactly where the zone
+ * above it ends (`touching`) does not repeat that price (the other zone already has an order there), so it has one
+ * level less than a zone that stands alone, where the top and the bottom both get an order.
+ */
+export function zoneNaturalLevels(z: LadderZone, stepPercent: number, touching = false): number {
+    const f = 1 - stepPercent / 100;
+    if (!(f > 0 && f < 1) || !(z.topUsd > z.bottomUsd) || !(z.bottomUsd > 0)) return 0;
+    const gaps = Math.ceil(Math.log(z.bottomUsd / z.topUsd) / Math.log(f) - 1e-9);
+    return Math.min(400, touching ? gaps : gaps + 1); // 400 is only a runaway guard
+}
+
+const sameZoneEdge = (aboveBottom: number, top: number) => Math.abs(aboveBottom - top) <= aboveBottom * 0.001;
+
+/**
+ * Decides how many orders each zone gets for a given budget: as many as the step asks for, but never so many that an
+ * order would fall under the minimum. A zone that can only pay for k orders gets k orders spread evenly over the
+ * whole zone (the bottom is always one of them; the top too, unless the zone above already has an order at that
+ * price). A zone that cannot pay for even one gives its share to the others.
+ * Returns the zones (highest first) with `levels` set and, for information only, `maxLevels` (what the step alone would give).
+ */
+export function layoutZones(zones: LadderZone[], stepPercent: number, budgetUsd: number, minOrderUsd: number = LADDER_ZONE_MIN_ORDER_USD): LadderZone[] {
+    const sorted = [...zones].sort((a, b) => b.topUsd - a.topUsd).map((z) => ({ topUsd: z.topUsd, bottomUsd: z.bottomUsd, percent: z.percent }));
+    const active = new Set(sorted.map((_, i) => i));
+    const touching = (i: number) => {
+        for (let j = i - 1; j >= 0; j--) if (active.has(j)) return sameZoneEdge(sorted[j].bottomUsd, sorted[i].topUsd);
+        return false;
+    };
+    let counts = sorted.map(() => 0);
+    let natural = sorted.map(() => 0);
+    for (;;) {
+        if (active.size === 0) break;
+        let pctSum = 0;
+        for (const i of active) pctSum += sorted[i].percent;
+        const money = sorted.map((z, i) => (active.has(i) ? (Math.max(0, budgetUsd) * z.percent) / pctSum : 0));
+        natural = sorted.map((z, i) => (active.has(i) ? zoneNaturalLevels(z, stepPercent, touching(i)) : zoneNaturalLevels(z, stepPercent, false)));
+        counts = sorted.map((_, i) => (active.has(i) ? Math.min(natural[i], Math.floor(money[i] / minOrderUsd + 1e-9)) : 0));
+        let weakest = -1;
+        for (const i of active) if (counts[i] < 1 && (weakest < 0 || money[i] < money[weakest])) weakest = i;
+        if (weakest < 0) break;
+        active.delete(weakest);
+    }
+    return sorted.map((z, i) => ({ ...z, levels: active.has(i) ? counts[i] : 0, maxLevels: natural[i] }));
 }
 
 /** Levels per zone: from the top down to the bottom, evenly spaced (same ratio), never more than one step apart. */
@@ -89,16 +141,24 @@ export function buildZoneGrid(zones: LadderZone[], stepPercent: number): { index
     if (!(f > 0 && f < 1) || zones.length === 0) return [];
     const sorted = [...zones].sort((a, b) => b.topUsd - a.topUsd);
     const out: { index: number; price: number; weight: number; zone: number }[] = [];
-    let last = Infinity;
+    let last = Infinity; // price of the lowest order emitted so far
     sorted.forEach((z, zi) => {
-        const n = Math.min(400, Math.ceil(Math.log(z.bottomUsd / z.topUsd) / Math.log(f) - 1e-9) + 1); // 400 is only a runaway guard; validateZones refuses more than LADDER_MAX_ZONE_LEVELS
-        const ratio = n > 1 ? Math.pow(z.bottomUsd / z.topUsd, 1 / (n - 1)) : 1;
+        const touching = Number.isFinite(last) && sameZoneEdge(last, z.topUsd);
+        const natural = zoneNaturalLevels(z, stepPercent, touching); // validateZones refuses more than LADDER_MAX_ZONE_LEVELS
+        const n = z.levels !== undefined ? Math.min(natural, Math.max(0, Math.floor(z.levels))) : natural;
+        if (n < 1) return;
         const prices: number[] = [];
-        for (let j = 0; j < n; j++) prices.push(round4(j === n - 1 ? z.bottomUsd : z.topUsd * Math.pow(ratio, j)));
-        // a zone that starts exactly where the previous one ended shares that price: keep it once
-        const own = prices.filter((p) => !(Number.isFinite(last) && Math.abs(p - last) <= last * 0.001));
-        own.forEach((price) => out.push({ index: out.length + 1, price, weight: z.percent / own.length, zone: zi }));
-        if (own.length) last = own[own.length - 1];
+        if (touching) {
+            // the top price already belongs to the zone above: n orders below it, the last one on the bottom
+            const ratio = Math.pow(z.bottomUsd / z.topUsd, 1 / n);
+            for (let j = 1; j <= n; j++) prices.push(round4(j === n ? z.bottomUsd : z.topUsd * Math.pow(ratio, j)));
+        } else {
+            // standalone zone: top and bottom both get an order (one order only: the bottom)
+            const ratio = n > 1 ? Math.pow(z.bottomUsd / z.topUsd, 1 / (n - 1)) : 1;
+            for (let j = 0; j < n; j++) prices.push(round4(j === n - 1 ? z.bottomUsd : z.topUsd * Math.pow(ratio, j)));
+        }
+        prices.forEach((price) => out.push({ index: out.length + 1, price, weight: z.percent / n, zone: zi }));
+        last = prices[prices.length - 1];
     });
     return out;
 }

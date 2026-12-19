@@ -9,7 +9,7 @@ import { getSolPriceUsd } from "@/lib/solana/jupiter";
 import { getUsdcBalance } from "@/lib/solana/wallet";
 import { getPriceHistory } from "@/lib/price-history";
 import { cancelAllLadderOrders, runLadderForUser } from "@/lib/solana/ladder";
-import { buildGrid, buildZoneGrid, computeLadder, parseZones, validateZones, LADDER_ZONE_MIN_ORDER_USD, type LadderLevel, type LadderZone } from "@/lib/solana/ladder-levels";
+import { buildGrid, buildZoneGrid, computeLadder, layoutZones, parseZones, validateZones, LADDER_ZONE_MIN_ORDER_USD, type LadderLevel, type LadderZone } from "@/lib/solana/ladder-levels";
 
 const PLAN_COLORS = ["#60a5fa", "#a78bfa", "#f59e0b", "#f472b6", "#22d3ee", "#a3e635"];
 
@@ -299,7 +299,9 @@ export async function addLadderPlan(input: { budgetUsd: number; zones?: LadderZo
         if (input.zones) {
             const err = validateZones(input.zones, Number(base.stepPercent));
             if (err) throw new Error(err);
-            zones = [...input.zones].map((z) => ({ topUsd: Number(z.topUsd), bottomUsd: Number(z.bottomUsd), percent: Number(z.percent) })).sort((a, b) => b.topUsd - a.topUsd);
+            // Only top / bottom / percent are taken from the form; how many levels each zone gets is decided here, from the budget.
+            const typed = [...input.zones].map((z) => ({ topUsd: Number(z.topUsd), bottomUsd: Number(z.bottomUsd), percent: Number(z.percent) }));
+            zones = layoutZones(typed, Number(base.stepPercent), input.budgetUsd);
         }
         const price = await getSolPriceUsd();
         if (zones) {
@@ -323,10 +325,10 @@ export async function addLadderPlan(input: { budgetUsd: number; zones?: LadderZo
                 depositToLend: base.depositToLend,
                 anchorPriceUsd: price,
                 // plain objects (not the LadderZone interface) so Prisma accepts them as JSON
-                ...(zones ? { zones: zones.map((z) => ({ topUsd: z.topUsd, bottomUsd: z.bottomUsd, percent: z.percent })) } : {}),
+                ...(zones ? { zones: zones.map((z) => ({ topUsd: z.topUsd, bottomUsd: z.bottomUsd, percent: z.percent, levels: z.levels ?? 0 })) } : {}),
             },
         });
-        const zoneTxt = zones ? ` Intervale: ${zones.map((z) => `$${z.topUsd}–$${z.bottomUsd} ${z.percent}%`).join(", ")}, pas maxim ${Number(base.stepPercent)}%.` : "";
+        const zoneTxt = zones ? ` Intervale: ${zones.map((z) => `$${z.topUsd}–$${z.bottomUsd} ${z.percent}% (${z.levels ?? 0} ordine)`).join(", ")}, pas maxim ${Number(base.stepPercent)}%, minim $${LADDER_ZONE_MIN_ORDER_USD} pe ordin.` : "";
         await db.solanaLadderLog.create({ data: { userId, message: `[${name}] Creat: buget $${input.budgetUsd}, ancorat la prețul curent $${price.toFixed(2)}.${zoneTxt}` } });
         const r = await runLadderForUser(userId, { origin: "manual" });
         revalidatePath("/solana/ladder");
