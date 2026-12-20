@@ -92,6 +92,8 @@ export interface LadderPageData {
     lendConfigured: boolean;
     /** Daily closes (UTC) for the price chart. */
     daily: { day: string; close: number }[];
+    /** True when the price could not be read while the page was built (levels are then drawn from each plan's reference price). */
+    priceMissing: boolean;
     error: string | null;
 }
 
@@ -167,8 +169,11 @@ export async function getLadderPageData(): Promise<LadderPageData> {
         const mine = orders.filter((o) => o.planId === p.id);
         const filled = mine.filter((o) => o.status === "FILLED");
         const spentUsd = filled.reduce((s, o) => s + (o.usdcSpent ?? 0), 0);
+        // The levels (table rows and chart lines) must not vanish just because the price API failed for a moment:
+        // without a live price they are drawn from the plan's own reference price instead.
+        const levelsPrice = priceNow ?? dto.anchorPriceUsd;
         const levels =
-            priceNow && p.status === "ACTIVE"
+            levelsPrice > 0 && p.status === "ACTIVE"
                 ? computeLadder({
                       anchor: dto.anchorPriceUsd,
                       floor: dto.floorPriceUsd,
@@ -176,7 +181,7 @@ export async function getLadderPageData(): Promise<LadderPageData> {
                       skew: dto.skew,
                       zones: dto.zones,
                       budgetRemainingUsd: Math.max(0, dto.budgetUsd - spentUsd),
-                      priceNow,
+                      priceNow: levelsPrice,
                       doneLevels: new Set<number>(filled.filter((o) => o.cycle === p.cycle).map((o) => o.levelIndex)),
                   })
                 : [];
@@ -217,6 +222,7 @@ export async function getLadderPageData(): Promise<LadderPageData> {
         solBought: plans.reduce((s, p) => s + p.solBought, 0),
         solDeposited: plans.reduce((s, p) => s + p.solDeposited, 0),
         lendConfigured: !!settings && settings.sweepLendVaultId != null && settings.sweepLendPositionId != null && !!process.env.SOLANA_SWEEP_DESTINATION,
+        priceMissing: priceNow === null,
         error: null,
     };
 }

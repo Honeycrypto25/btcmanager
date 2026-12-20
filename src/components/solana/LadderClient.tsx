@@ -540,6 +540,12 @@ export function LadderClient({ data }: { data: LadderPageData }) {
                 </p>
             </div>
 
+            {data.priceMissing && (
+                <p className="text-xs text-amber-300" data-testid="price-missing">
+                    Prețul SOL nu s-a putut citi acum de la Jupiter. Nivelurile și liniile din grafic sunt calculate de la prețul de referință al fiecărui plan; reîncarcă pagina peste un minut.
+                </p>
+            )}
+
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                 <Card className="p-4"><div className="text-xs text-faint">Preț SOL</div><div className="text-lg text-foreground">{usd(priceNow)}</div></Card>
                 <Card className="p-4"><div className="text-xs text-faint">USDC liber în portofel</div><div className="text-lg text-foreground">{usd(usdcFree)}</div></Card>
