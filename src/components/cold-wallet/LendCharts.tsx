@@ -34,7 +34,7 @@ export const usdSmall = (v: number) => {
     return (v < 0 ? "−" : "") + "$" + a.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
 };
 export const tokenSmall = (v: number, sym: string) => {
-    const d = v >= 1 ? 4 : 6;
+    const d = /btc/i.test(sym) ? 8 : v >= 1 ? 4 : 6;
     return `${v.toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d })} ${sym}`;
 };
 /** Axis labels with as many decimals as the range needs ($0.0025 vs $47). */

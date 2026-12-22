@@ -7,6 +7,8 @@ import { LendPositions } from "@/components/cold-wallet/LendPositions";
 import { LendCharts } from "@/components/cold-wallet/LendCharts";
 import { LendAlert, LendPlanner } from "@/components/cold-wallet/LendPlanner";
 import { LoansRefreshButton } from "@/components/cold-wallet/LoansRefreshButton";
+import { LoanTabs, type LoanTab } from "@/components/cold-wallet/LoanTabs";
+import Link from "next/link";
 import { LoansHero } from "@/components/cold-wallet/LoansHero";
 import { LendBotFuel, type BotOverview } from "@/components/cold-wallet/LendBotFuel";
 import { LendRepay } from "@/components/cold-wallet/LendRepay";
@@ -57,12 +59,49 @@ async function getBotOverview(): Promise<BotOverview> {
 // Admin-only, like the rest of the Cold wallet section. Read-only: it only
 // reads Jupiter Lend (positions) and Fluid (history) for the wallets in
 // JUPITER_LEND_WALLETS. Neither call can fail the page — errors show as a note.
-export default async function ColdWalletLoansPage() {
+export default async function ColdWalletLoansPage({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
     await requireAdminPage();
+    const { tab } = await searchParams;
     const [lend, bot, solDaily] = await Promise.all([getLendOverview({ record: true }), getBotOverview(), getDailySolPrice()]);
     const capLtv = lendCapLtv();
     // Opening the page also checks the LTV steps (deduped, never blocks the page).
     await checkLendAlerts(lend.positions, capLtv).catch(() => null);
+
+    const isSol = (symbol: string) => /^w?sol$/i.test(symbol);
+    const repayable = lend.positions.filter((p) => !p.isLiquidated && p.debt.amount > 0 && isSol(p.collateral.symbol));
+    // One tab per loan, SOL first. The bot's fuel, repayments and the planner are about SOL only.
+    const ordered = [...lend.positions].sort((a, b) => Number(isSol(b.collateral.symbol)) - Number(isSol(a.collateral.symbol)));
+    const tabs: LoanTab[] = ordered.map((p) => {
+        const sol = isSol(p.collateral.symbol);
+        return {
+            key: `${p.vaultId}-${p.id}`,
+            label: `${p.collateral.symbol} / ${p.debt.symbol} #${p.id}`,
+            color: sol ? "#9b7bff" : /btc/i.test(p.collateral.symbol) ? "#f7931a" : "#d6a24c",
+            content: (
+                <>
+                    <LendPositions lend={{ ...lend, positions: [p] }} capLtv={capLtv} solDaily={solDaily} />
+                    {sol && <LendBotFuel bot={bot} />}
+                    {sol && repayable.some((r) => r.id === p.id) && (
+                        <LendRepay
+                            positions={[{ vaultId: p.vaultId, id: p.id, label: `${p.collateral.symbol}/${p.debt.symbol} #${p.id}`, debtAmount: p.debt.amount, debtSymbol: p.debt.symbol }]}
+                            usdcBalance={bot.fuel?.usdcBalance ?? null}
+                            buyAmountUsd={bot.fuel?.buyAmountUsd ?? null}
+                        />
+                    )}
+                    {sol && <LendPlanner p={p} bot={bot} capLtv={capLtv} />}
+                    {/btc/i.test(p.collateral.symbol) && (
+                        <p className="text-sm text-muted">
+                            Aici intră profitul botului GEOD.{" "}
+                            <Link href="/polygon/geod/profit" className="text-primary underline">
+                                Vezi cumpărările și prețul mediu
+                            </Link>
+                        </p>
+                    )}
+                    <LendCharts p={p} fetchedAt={lend.fetchedAt} capLtv={capLtv} />
+                </>
+            ),
+        };
+    });
 
     return (
         <DashboardLayout>
@@ -76,21 +115,8 @@ export default async function ColdWalletLoansPage() {
                 </div>
                 <LendAlert positions={lend.positions} capLtv={capLtv} />
                 <LoansHero lend={lend} />
-                <LendPositions lend={lend} capLtv={capLtv} solDaily={solDaily} />
-                <LendBotFuel bot={bot} />
-                {lend.positions.some((p) => !p.isLiquidated && p.debt.amount > 0 && /^w?sol$/i.test(p.collateral.symbol)) && (
-                    <LendRepay
-                        positions={lend.positions
-                            .filter((p) => !p.isLiquidated && p.debt.amount > 0 && /^w?sol$/i.test(p.collateral.symbol))
-                            .map((p) => ({ vaultId: p.vaultId, id: p.id, label: `${p.collateral.symbol}/${p.debt.symbol} #${p.id}`, debtAmount: p.debt.amount, debtSymbol: p.debt.symbol }))}
-                        usdcBalance={bot.fuel?.usdcBalance ?? null}
-                        buyAmountUsd={bot.fuel?.buyAmountUsd ?? null}
-                    />
-                )}
-                {lend.positions[0] && <LendPlanner p={lend.positions[0]} bot={bot} capLtv={capLtv} />}
-                {lend.positions.map((p) => (
-                    <LendCharts key={`${p.vaultId}-${p.id}`} p={p} fetchedAt={lend.fetchedAt} capLtv={capLtv} />
-                ))}
+                {/* without positions (not configured, or Jupiter unreachable) the positions card explains why */}
+                {tabs.length ? <LoanTabs tabs={tabs} initial={tab} /> : <LendPositions lend={lend} capLtv={capLtv} solDaily={solDaily} />}
             </div>
         </DashboardLayout>
     );

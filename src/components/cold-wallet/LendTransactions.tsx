@@ -133,6 +133,7 @@ export function LendTransactions({
     chain?: Record<string, ChainState>;
 }) {
     const [type, setType] = useState<string>("all");
+    const [posKey, setPosKey] = useState<string>("all");
     const [sweepOnly, setSweepOnly] = useState(initialSweepOnly);
     const [repayOnly, setRepayOnly] = useState(false);
     const [page, setPageRaw] = useState(1);
@@ -151,7 +152,9 @@ export function LendTransactions({
     const sweepRows = useMemo(() => rows.filter(isSweep), [rows, sweeps]); // eslint-disable-line react-hooks/exhaustive-deps
     const isRepay = (r: Row) => Boolean(repays[r.signature]);
     const repayCount = rows.filter(isRepay).length;
-    const filtered = rows.filter((r) => (type === "all" || r.type === type) && (!sweepOnly || isSweep(r)) && (!repayOnly || isRepay(r)));
+    const keyOf = (p: LendPositionFull) => `${p.vaultId}-${p.id}`;
+    const inPos = (r: Row) => posKey === "all" || keyOf(r.pos) === posKey;
+    const filtered = rows.filter((r) => inPos(r) && (type === "all" || r.type === type) && (!sweepOnly || isSweep(r)) && (!repayOnly || isRepay(r)));
     const pages = Math.max(1, Math.ceil(filtered.length / PAGE));
     // Opened from the sweep history with ?tx=…: jump to the page that holds that transaction.
     const hiIndex = highlightSig ? filtered.findIndex((r) => r.signature === highlightSig) : -1;
@@ -169,11 +172,16 @@ export function LendTransactions({
             });
     }, [sweepRows, sweeps]);
 
-    const ok = rows.filter((r) => r.status === "success");
-    const sum = (f: (r: Row) => number) => ok.reduce((s, r) => s + f(r), 0);
-    const first = lend.positions[0];
-    const colSym = first?.collateral.symbol ?? "";
-    const debtSym = first?.debt.symbol ?? "";
+    const picked = rows.filter(inPos);
+    const ok = picked.filter((r) => r.status === "success");
+    const sum = (f: (r: Row) => number, list: Row[] = ok) => list.reduce((s, r) => s + f(r), 0);
+    // Different assets must never be added together: token totals are listed per symbol, only USD is summed.
+    const perSymbol = (symbol: (r: Row) => string, f: (r: Row) => number) =>
+        Array.from(new Set(ok.map(symbol))).map((sym) => ({ sym, value: sum(f, ok.filter((r) => symbol(r) === sym)) }));
+    const deposited = perSymbol((r) => r.pos.collateral.symbol, (r) => r.collateralIn - r.collateralOut);
+    const borrowedNet = perSymbol((r) => r.pos.debt.symbol, (r) => r.debtIn - r.debtOut);
+    // the monthly sweep only ever deposits one asset
+    const colSym = sweepRows[0]?.pos.collateral.symbol ?? "SOL";
 
     if (!lend.configured) {
         return (
@@ -207,22 +215,44 @@ export function LendTransactions({
     }
 
     return (
-        <div className="space-y-4">
+        <div className="stagger space-y-4">
             {lend.chainNote && <p className="text-xs text-amber-300">{lend.chainNote}</p>}
-            <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
-                <Kpi label="Tranzacții" value={String(ok.length)} note={rows.length !== ok.length ? `${rows.length - ok.length} eșuate` : "toate reușite"} />
-                <Kpi
-                    label="Total depus"
-                    value={tokenSmall(sum((r) => r.collateralIn - r.collateralOut), colSym)}
-                    note={`${usdSmall(sum((r) => r.collateralInUsd - r.collateralOutUsd))} la momentul depunerilor`}
-                />
-                <Kpi
-                    label="Total împrumutat"
-                    value={tokenSmall(sum((r) => r.debtIn - r.debtOut), debtSym)}
-                    note={`${usdSmall(sum((r) => r.debtInUsd - r.debtOutUsd))} la momentul împrumuturilor`}
-                />
-                <Kpi label="Prima tranzacție" value={fmtDay(rows[rows.length - 1].at)} note={fmtTime(rows[rows.length - 1].at)} />
-            </div>
+            <section className="rounded-2xl border border-border bg-surface p-5 sm:p-7" style={{ backgroundImage: "radial-gradient(120% 140% at 100% 0%, rgba(214,162,76,0.16), transparent 55%)" }}>
+                {lend.positions.length > 1 && (
+                    <div className="mb-5 flex flex-wrap gap-1.5" role="group" aria-label="Filtru poziție">
+                        {[{ key: "all", text: "Toate pozițiile" }, ...lend.positions.map((p) => ({ key: keyOf(p), text: `${p.collateral.symbol}/${p.debt.symbol} #${p.id}` }))].map((o) => (
+                            <button
+                                key={o.key}
+                                type="button"
+                                aria-pressed={posKey === o.key}
+                                onClick={() => {
+                                    setPosKey(o.key);
+                                    setPage(1);
+                                }}
+                                className={cn("min-h-[32px] rounded-full border px-3 text-xs transition-colors", posKey === o.key ? "border-primary/50 bg-primary/10 text-foreground" : "border-white/10 bg-white/[0.03] text-muted hover:border-white/20")}
+                            >
+                                {o.text}
+                            </button>
+                        ))}
+                    </div>
+                )}
+                <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-4">
+                    <Kpi
+                        label="Total depus"
+                        values={deposited.map((d) => tokenSmall(d.value, d.sym))}
+                        note={`${usdSmall(sum((r) => r.collateralInUsd - r.collateralOutUsd))} la momentul depunerilor`}
+                        tone="text-emerald-300"
+                    />
+                    <Kpi
+                        label="Total împrumutat"
+                        values={borrowedNet.map((d) => tokenSmall(d.value, d.sym))}
+                        note={`${usdSmall(sum((r) => r.debtInUsd - r.debtOutUsd))} la momentul împrumuturilor`}
+                        tone="text-amber-300"
+                    />
+                    <Kpi label="Tranzacții" values={[String(ok.length)]} note={picked.length !== ok.length ? `${picked.length - ok.length} eșuate` : "toate reușite"} />
+                    <Kpi label="Prima tranzacție" values={[picked.length ? fmtDay(picked[picked.length - 1].at) : "—"]} note={picked.length ? fmtTime(picked[picked.length - 1].at) : ""} />
+                </div>
+            </section>
 
             <Card className="space-y-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -341,9 +371,9 @@ export function LendTransactions({
                                 <th className="py-2 pr-4 font-medium">Data</th>
                                 <th className="py-2 pr-4 font-medium">Tip</th>
                                 <th className="py-2 pr-4 font-medium">Poziție</th>
-                                <th className="py-2 pr-4 text-right font-medium">Colateral ({colSym || "SOL"})</th>
-                                <th className="py-2 pr-4 text-right font-medium">Împrumutat ({debtSym || "USDC"})</th>
-                                <th className="py-2 pr-4 text-right font-medium">Rambursat ({debtSym || "USDC"})</th>
+                                <th className="py-2 pr-4 text-right font-medium">Colateral</th>
+                                <th className="py-2 pr-4 text-right font-medium">Împrumutat</th>
+                                <th className="py-2 pr-4 text-right font-medium">Rambursat</th>
                                 <th className="py-2 pr-4 text-right font-medium">Valoare la momentul tx</th>
                                 <th className="py-2 pr-4 font-medium">Status</th>
                                 <th className="py-2 pr-4 font-medium">Confirmată în</th>
@@ -440,12 +470,16 @@ function flow(inAmt: number, outAmt: number, sym: string) {
     return <span className="text-faint">—</span>;
 }
 
-function Kpi({ label, value, note }: { label: string; value: string; note: string }) {
+function Kpi({ label, values, note, tone = "text-foreground" }: { label: string; values: string[]; note: string; tone?: string }) {
     return (
-        <Card className="space-y-1 p-4">
-            <p className="text-[11px] font-medium uppercase tracking-wider text-faint">{label}</p>
-            <p className="font-mono text-lg font-medium text-foreground">{value}</p>
+        <div className="space-y-1">
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted">{label}</p>
+            {(values.length ? values : ["—"]).map((v) => (
+                <p key={v} className={cn("font-mono text-2xl font-semibold", tone)}>
+                    {v}
+                </p>
+            ))}
             <p className="text-xs text-muted">{note}</p>
-        </Card>
+        </div>
     );
 }

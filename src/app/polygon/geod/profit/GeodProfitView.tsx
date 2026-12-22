@@ -25,6 +25,41 @@ function Stat({ title, value, sub, warn }: { title: string; value: string; sub?:
     );
 }
 
+/** Price paid at each purchase (dots) and the running average (line). */
+function PriceHistory({ points }: { points: { at: string; paid: number; avg: number }[] }) {
+    const all = points.flatMap((p) => [p.paid, p.avg]);
+    const pad = (Math.max(...all) - Math.min(...all)) * 0.1 || Math.max(...all) * 0.01;
+    const lo = Math.min(...all) - pad;
+    const hi = Math.max(...all) + pad;
+    const x = (i: number) => 8 + (i / (points.length - 1)) * 584;
+    const y = (v: number) => 150 - ((v - lo) / (hi - lo)) * 140;
+    return (
+        <section className={`${panel} p-5`}>
+            <div className="mb-2 flex flex-wrap justify-between gap-2">
+                <h2 className="text-[15px] font-semibold text-foreground">Prețul de achiziție în timp</h2>
+                <p className="text-[11px] text-muted">
+                    <span className="text-[#f7931a]">— medie</span> · ● preț plătit
+                </p>
+            </div>
+            <svg viewBox="0 0 600 160" className="w-full" role="img" aria-label="Prețul mediu de achiziție cbBTC în timp">
+                <polyline points={points.map((p, i) => `${x(i)},${y(p.avg)}`).join(" ")} fill="none" stroke="#f7931a" strokeWidth="2.5" />
+                {points.map((p, i) => (
+                    <circle key={p.at} cx={x(i)} cy={y(p.paid)} r="3.5" fill="#8c8a80">
+                        <title>{`${when(p.at)} · plătit ${usd(p.paid, 0)} · medie ${usd(p.avg, 0)}`}</title>
+                    </circle>
+                ))}
+            </svg>
+            <div className="flex justify-between font-mono text-[11px] text-muted">
+                <span>{when(points[0].at)}</span>
+                <span>
+                    {usd(Math.min(...all), 0)} – {usd(Math.max(...all), 0)}
+                </span>
+                <span>{when(points[points.length - 1].at)}</span>
+            </div>
+        </section>
+    );
+}
+
 export default function GeodProfitView({ inv, bot, position }: { inv: GeodInvestment; bot: GeodBotOverview | null; position: Position | null }) {
     const change = inv.valueNow === null ? null : inv.valueNow - inv.investedUsd;
     const changePct = change !== null && inv.investedUsd > 0 ? (change / inv.investedUsd) * 100 : null;
@@ -35,6 +70,15 @@ export default function GeodProfitView({ inv, bot, position }: { inv: GeodInvest
     const liqPrice = position && position.supplyCbbtc > 0 && position.liquidationThreshold > 0 ? position.debtUsdc / (position.supplyCbbtc * position.liquidationThreshold) : null;
     const room = liqPrice !== null && position?.cbbtcPrice ? (1 - liqPrice / position.cbbtcPrice) * 100 : null;
 
+    const avgPrice = inv.cbbtc > 0 ? inv.investedUsd / inv.cbbtc : null;
+    // oldest first, with the running average after each purchase
+    const history = [...inv.deposits]
+        .reverse()
+        .filter((d) => d.cbbtc > 0)
+        .map((d, i, all) => {
+            const upTo = all.slice(0, i + 1);
+            return { at: d.at, paid: d.usd / d.cbbtc, avg: upTo.reduce((s, r) => s + r.usd, 0) / upTo.reduce((s, r) => s + r.cbbtc, 0) };
+        });
     const cov = inv.coverage;
     const covPct = cov.investedUsd > 0 ? (cov.coveredUsd / cov.investedUsd) * 100 : 0;
     const w = bot?.wallet ?? null;
@@ -57,10 +101,15 @@ export default function GeodProfitView({ inv, bot, position }: { inv: GeodInvest
                         <p className="font-mono text-4xl font-semibold text-foreground sm:text-5xl">{inv.investedUsd === 0 ? "$0.00" : usd(inv.valueNow)}</p>
                         <p className="mt-1 font-mono text-sm text-[#f7931a]">{inv.cbbtc.toFixed(8)} cbBTC</p>
                     </div>
-                    <div className="flex gap-6">
+                    <div className="flex flex-wrap gap-6">
                         <div>
                             <p className={label}>Profit pus</p>
                             <p className="font-mono text-xl text-foreground">{usd(inv.investedUsd)}</p>
+                        </div>
+                        <div>
+                            <p className={label}>Preț mediu cbBTC</p>
+                            <p className="font-mono text-xl text-foreground">{usd(avgPrice, 0)}</p>
+                            {inv.cbbtcPriceNow ? <p className="font-mono text-[11px] text-muted">acum {usd(inv.cbbtcPriceNow, 0)}</p> : null}
                         </div>
                         <div>
                             <p className={label}>Diferență</p>
@@ -83,6 +132,8 @@ export default function GeodProfitView({ inv, bot, position }: { inv: GeodInvest
                     </div>
                 </div>
             </section>
+
+            {history.length > 1 && <PriceHistory points={history} />}
 
             {/* how much of the investment is backed by finished cycles */}
             <section className={`${panel} p-5`} style={{ animationDelay: ".04s" }}>

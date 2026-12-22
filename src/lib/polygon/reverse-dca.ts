@@ -109,7 +109,8 @@ export async function reconcilePolygonOrdersForSettings(settingsId: string): Pro
     if (!settings) return { checked: 0, filled: 0, cancelled: 0 };
     if (settings.chain === "solana") {
         const r = await reconcileGeodOrders(settings);
-        if (r.filled > 0) await convertGeodProfit(settings.userId).catch((e) => console.error("convertGeodProfit failed", e));
+        // also without new fills: profit is converted right after a sale, and "Verifică ordinele" retries it
+        await convertGeodProfit(settings.userId).catch((e) => console.error("convertGeodProfit failed", e));
         return r;
     }
     return reconcileOpenLots(settings);
