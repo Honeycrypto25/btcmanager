@@ -607,6 +607,31 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                 <StatCard label="Total loturi" value={String(stats.totalLots)} icon={History} />
             </div>
 
+            {/* where the tokens are: in the wallet now, and what the open buy-back orders will bring back */}
+            {fuel?.tokens
+                .filter((f) => tokenFilter === "all" || f.settingsId === tokenFilter)
+                .map((f) => {
+                    const waiting = allLots.filter((l) => l.settingsId === f.settingsId && (l.status === "OPEN" || l.status === "PENDING_BUYBACK_ORDER"));
+                    const inOrders = waiting.reduce((sum, l) => sum + Number(l.tokenSold), 0);
+                    const total = f.tokenBalance + inOrders;
+                    const walletPct = total > 0 ? (f.tokenBalance / total) * 100 : 0;
+                    const count = (n: number) => `${n.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${f.tokenSymbol}`;
+                    const worth = (n: number) => fmtUsd(n * f.priceUsd);
+                    return (
+                        <div key={f.settingsId} className="space-y-3">
+                            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                                <StatCard label={`${f.tokenSymbol} în portofel`} value={count(f.tokenBalance)} icon={PiggyBank} hint={`${walletPct.toFixed(1)}% din total · ≈ ${worth(f.tokenBalance)}`} />
+                                <StatCard label="În ordine de cumpărare" value={count(inOrders)} icon={ListChecks} valueColor="text-amber-300" hint={`${total > 0 ? (100 - walletPct).toFixed(1) : "0.0"}% din total · ≈ ${worth(inOrders)} la prețul de acum`} />
+                                <StatCard label="Total" value={count(total)} icon={TrendingUp} valueColor="text-accent" hint={`≈ ${worth(total)} dacă se execută toate ordinele`} />
+                            </div>
+                            <div className="flex h-2.5 overflow-hidden rounded-full bg-white/[0.06]" role="img" aria-label={`${walletPct.toFixed(1)}% în portofel, restul în ordine`}>
+                                <div className="h-full bg-accent" style={{ width: `${walletPct}%` }} />
+                                <div className="h-full flex-1 bg-amber-400/70" style={{ display: total > 0 ? undefined : "none" }} />
+                            </div>
+                        </div>
+                    );
+                })}
+
             <div>
                 <p className="mb-2 text-xs text-faint">Ultimele 30 de zile · toate loturile{tokenFilter === "all" ? "" : " tokenului ales"}, indiferent de filtrele de status și dată</p>
                 <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
