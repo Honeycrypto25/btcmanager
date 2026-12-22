@@ -82,8 +82,9 @@ export async function reconcileGeodOrders(settings: PolygonTokenSettings): Promi
 }
 
 /**
- * Turns the profit of finished Solana cycles into cbBTC and deposits it into the lend position, once it adds up to
- * $1 or more. Lots are claimed before the swap, so their profit can never be converted twice; a swap that worked but
+ * Turns the profit of Solana cycles into cbBTC and deposits it into the lend position, once it adds up to $1 or
+ * more. The profit is free USDC as soon as the GEOD is sold (the buy-back order only locks the rest), so it is
+ * converted right away; summary.ts reports how much of it is "covered" by buy-back orders that have since filled. Lots are claimed before the swap, so their profit can never be converted twice; a swap that worked but
  * could not be deposited is kept as "SWAPPED" and only the deposit is retried. Migrated Polygon lots are left out
  * (their profit is already USDC on Polygon).
  */
@@ -93,7 +94,7 @@ export async function convertGeodProfit(userId: string): Promise<string> {
     for (const d of waiting) await depositCbbtc(d.id);
 
     // 2) new profit
-    const lots = await db.polygonTokenLot.findMany({ where: { userId, chain: "solana", status: "FILLED", migratedAt: null, profitDepositId: null } });
+    const lots = await db.polygonTokenLot.findMany({ where: { userId, chain: "solana", status: { in: ["PENDING_BUYBACK_ORDER", "OPEN", "FILLED"] }, migratedAt: null, profitDepositId: null } });
     const profit = Math.floor(lots.reduce((s, l) => s + Number(l.usdcProfit), 0) * 10 ** USDC_DECIMALS) / 10 ** USDC_DECIMALS;
     if (profit < MIN_PROFIT_CONVERT_USD) return `profit neconvertit $${profit.toFixed(2)} (sub $${MIN_PROFIT_CONVERT_USD})`;
 
@@ -228,7 +229,11 @@ export async function runGeodSolana(settings: PolygonTokenSettings, opts: { forc
         for (const lot of stuck) await placeBuybackOrder(settings, lot);
         await convertGeodProfit(settings.userId).catch((e) => console.error("convertGeodProfit failed", e));
         const r = await sellCycle(settings, opts.force === true);
-        if (r.action === "sold") await db.polygonTokenSettings.update({ where: { id: settings.id }, data: { lastRunStatus: "ok", lastRunError: null } });
+        if (r.action === "sold") {
+            await db.polygonTokenSettings.update({ where: { id: settings.id }, data: { lastRunStatus: "ok", lastRunError: null } });
+            // the profit of this sale is already free: buy cbBTC with it now (a failure is retried on the next run)
+            await convertGeodProfit(settings.userId).catch((e) => console.error("convertGeodProfit failed", e));
+        }
         return r;
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);

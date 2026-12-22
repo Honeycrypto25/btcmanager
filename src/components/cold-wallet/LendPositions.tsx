@@ -112,7 +112,7 @@ function PositionCard({ p, capLtv, fetchedAt, solDaily }: { p: LendPositionFull;
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <Stat label="Colateral" value={`${amt(p.collateral.amount)} ${p.collateral.symbol}`} note={`${usd(p.collateral.usd)} · APY ${pct(p.collateral.apy)}`} noteClass="text-emerald-300/80" />
+                <Stat label="Colateral" value={`${amt(p.collateral.amount, /btc/i.test(p.collateral.symbol) ? 8 : 2)} ${p.collateral.symbol}`} note={`${usd(p.collateral.usd)} · APY ${pct(p.collateral.apy)}`} noteClass="text-emerald-300/80" />
                 <Stat
                     label="Datorie"
                     value={`${amt(p.debt.amount)} ${p.debt.symbol}`}

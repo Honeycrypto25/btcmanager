@@ -34,3 +34,7 @@ Decizii (Sergiu, 22 dec 2026):
 - Nimic din codul care mișcă bani nu a rulat pe lanț: s-a testat doar cu servicii simulate.
 - Forma hook-ului CCTP pentru Solana e luată din documentația Circle; prima rulare e prima dovadă reală.
 - Între anularea ordinelor și refacerea lor nu există ordine active.
+
+## Actualizare (22 dec, seara)
+Mutarea e făcută (25 de ordine pe Solana). Pagina `/polygon/geod/migrate`, acțiunile ei și `src/lib/geod/migrate.ts` au fost scoase (rămân în istoricul git, commit b91ccdf).
+Profitul se convertește în cbBTC imediat după vânzare (nu mai așteaptă executarea ordinului). Paginile arată cât din investiție e acoperit de ordine finalizate.

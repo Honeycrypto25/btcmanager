@@ -57,8 +57,7 @@ export async function PolygonBotPage({ tokenKey }: { tokenKey: PolygonTokenKey }
                         {isAdmin && (
                             <>
                                 {" "}
-                                <a className="underline" href="/polygon/geod/migrate">Mutare și wallet Solana</a> ·{" "}
-                                <a className="underline" href="/polygon/geod/profit">Profit în cbBTC și împrumut</a>
+                                <a className="underline" href="/polygon/geod/profit">Wallet Solana, profit în cbBTC și împrumut</a>
                             </>
                         )}
                     </p>

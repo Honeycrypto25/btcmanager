@@ -116,7 +116,7 @@ function Exposure({ p, bot }: { p: LendPositionFull; bot: BotOverview }) {
     return (
         <Section title="Expunere totală la SOL" hint="Colateralul din Lend plus SOL-ul din ordinele pending ale botului. Prețul de lichidare din Jupiter îl vede doar pe primul.">
             <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-                <Tile label="În Lend (colateral)" value={usd(p.collateral.usd)} note={`${p.collateral.amount.toFixed(4)} ${p.collateral.symbol}`} />
+                <Tile label="În Lend (colateral)" value={usd(p.collateral.usd)} note={`${p.collateral.amount.toFixed(/btc/i.test(p.collateral.symbol) ? 8 : 4)} ${p.collateral.symbol}`} />
                 <Tile label="În ordine pending" value={usd(pendUsd)} note={bot.pending ? `${bot.pending.sol.toFixed(4)} SOL · ${bot.pending.count} ordine` : "indisponibil"} />
                 <Tile label="Expunere totală" value={usd(total)} />
                 <Tile label="Minus datoria" value={usd(net)} note={`o scădere de 10% a SOL ≈ ${usd(-total * 0.1)}`} />

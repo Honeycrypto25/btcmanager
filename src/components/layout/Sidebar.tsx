@@ -107,7 +107,6 @@ const navEntries: NavEntry[] = [
             { name: 'Reverse-DCA', href: '/polygon/geod', icon: Repeat },
             { name: 'Statistici', href: '/polygon/geod/stats', icon: BarChart3 },
             { name: 'Profit în cbBTC', href: '/polygon/geod/profit', icon: TrendingUp, adminOnly: true },
-            { name: 'Mutare pe Solana', href: '/polygon/geod/migrate', icon: ArrowLeftRight, adminOnly: true },
         ],
     },
     {

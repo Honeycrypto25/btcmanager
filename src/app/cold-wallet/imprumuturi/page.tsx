@@ -7,6 +7,7 @@ import { LendPositions } from "@/components/cold-wallet/LendPositions";
 import { LendCharts } from "@/components/cold-wallet/LendCharts";
 import { LendAlert, LendPlanner } from "@/components/cold-wallet/LendPlanner";
 import { LoansRefreshButton } from "@/components/cold-wallet/LoansRefreshButton";
+import { LoansHero } from "@/components/cold-wallet/LoansHero";
 import { LendBotFuel, type BotOverview } from "@/components/cold-wallet/LendBotFuel";
 import { LendRepay } from "@/components/cold-wallet/LendRepay";
 import { listSolanaLots, getSolanaFuelStatus } from "@/app/actions/solana";
@@ -65,7 +66,7 @@ export default async function ColdWalletLoansPage() {
 
     return (
         <DashboardLayout>
-            <div className="space-y-6">
+            <div className="stagger space-y-6">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <h1 className="font-display text-2xl font-medium text-foreground">Împrumuturi</h1>
@@ -74,6 +75,7 @@ export default async function ColdWalletLoansPage() {
                     <LoansRefreshButton />
                 </div>
                 <LendAlert positions={lend.positions} capLtv={capLtv} />
+                <LoansHero lend={lend} />
                 <LendPositions lend={lend} capLtv={capLtv} solDaily={solDaily} />
                 <LendBotFuel bot={bot} />
                 {lend.positions.some((p) => !p.isLiquidated && p.debt.amount > 0 && /^w?sol$/i.test(p.collateral.symbol)) && (
