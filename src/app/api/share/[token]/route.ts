@@ -428,12 +428,19 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
         const change = inv.valueNow === null ? null : inv.valueNow - inv.investedUsd;
         const changeText = change === null ? "preț indisponibil" : `${change >= 0 ? "+" : "−"}${usd(Math.abs(change))}${inv.investedUsd > 0 ? ` (${pct((change / inv.investedUsd) * 100)})` : ""}`;
         const card = (k: string, v: string, sub: string) => `<div class="card tile g"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
-        const each = SPLIT.map((p) => `${esc(p.name)} ${p.pct}%: pus ${usd((inv.investedUsd * p.pct) / 100)}, acum ${inv.valueNow === null ? "—" : usd((inv.valueNow * p.pct) / 100)}`).join(" · ");
+        // each partner's share of the cbBTC bought from the profit
+        const partners = SPLIT.map((p, n) => {
+            const part2 = (v: number) => (v * p.pct) / 100;
+            const value = inv.valueNow === null ? "—" : usd(part2(inv.valueNow));
+            const diff = change === null ? "" : ` · ${change >= 0 ? "+" : "−"}${usd(Math.abs(part2(change)))}`;
+            return `<div class="card tile ${n ? "b" : "g"}"><div class="k">${esc(p.name)} · ${p.pct}%</div><div class="v">${part2(inv.cbbtc).toFixed(8)} cbBTC</div><div class="s">profit pus ${usd(part2(inv.investedUsd))} · valoare acum ${value}${diff}</div></div>`;
+        }).join("");
         investHtml = `<div class="section" id="investitie"><h2>Profitul investit în cbBTC</h2><div class="grid g4">${card("Profit pus în cbBTC", usd(inv.investedUsd), "dolari făcuți din GEOD pe Solana")}${card("cbBTC cumpărat", inv.cbbtc.toFixed(8), inv.cbbtc > 0 ? `preț mediu ${usd(inv.investedUsd / inv.cbbtc)} · garanție în Jupiter Lend` : "ținut ca garanție în Jupiter Lend")}${card("Valoare acum", inv.valueNow === null ? "—" : usd(inv.valueNow), inv.cbbtcPriceNow ? `la ${usd(inv.cbbtcPriceNow)} / cbBTC` : "")}${card("Diferență", changeText, "față de dolarii puși")}</div>
-<div class="card"><p class="note">${each}. În așteptare de convertit: ${usd(inv.waitingUsd)}. Acoperit de ordine finalizate: ${inv.coverage.investedUsd > 0 ? Math.round((inv.coverage.coveredUsd / inv.coverage.investedUsd) * 100) : 0}% (${inv.coverage.filled} din ${inv.coverage.cycles}); restul are ordinul de răscumpărare încă deschis. Profitul de dinaintea mutării a rămas în USDC.</p></div></div>`;
+<div class="grid g2 splitc">${partners}</div>
+<div class="card"><p class="note">În așteptare de convertit: ${usd(inv.waitingUsd)}. Acoperit de ordine finalizate: ${inv.coverage.investedUsd > 0 ? Math.round((inv.coverage.coveredUsd / inv.coverage.investedUsd) * 100) : 0}% (${inv.coverage.filled} din ${inv.coverage.cycles}); restul are ordinul de răscumpărare încă deschis. Profitul de dinaintea mutării a rămas în USDC.</p></div></div>`;
     }
 
-    const body = `<div class="nav"><span class="brand"><i></i>${sym}</span><a class="l" href="#rezumat">Rezumat</a>${uptime ? '<a class="l" href="#strike">Activitate</a>' : ""}<a class="l" href="#comparatie">30 vs 30</a><a class="l" href="#evolutie">Evoluție</a>${openCards ? '<a class="l" href="#ordine">Ordine active</a>' : ""}<a class="l" href="#luni">Pe luni</a><a class="l" href="#cicluri">Cicluri</a><span class="live"><b></b>date live</span></div>
+    const body = `<div class="nav"><span class="brand"><i></i>${sym}</span><a class="l" href="#rezumat">Rezumat</a>${investHtml ? '<a class="l" href="#investitie">cbBTC</a>' : ""}${uptime ? '<a class="l" href="#strike">Activitate</a>' : ""}<a class="l" href="#comparatie">30 vs 30</a><a class="l" href="#evolutie">Evoluție</a>${openCards ? '<a class="l" href="#ordine">Ordine active</a>' : ""}<a class="l" href="#luni">Pe luni</a><a class="l" href="#cicluri">Cicluri</a><span class="live"><b></b>date live</span></div>
 <div class="hero" id="rezumat">
 <div class="hero-top"><div class="ident"><div class="badge">${sym.slice(0, 4)}</div><div><h1>${name} · Reverse-DCA</h1><p class="sub">Vânzări, ordine de răscumpărare și profit · actualizat ${now.toLocaleString("ro-RO")}</p></div></div>
 <div class="price"><div class="k">Preț curent</div><div class="big">${price != null ? usd(price) : "—"}</div>${priceChip}</div></div>
