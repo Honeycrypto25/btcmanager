@@ -160,7 +160,7 @@ export async function getPolygonDcaReportData(): Promise<PolygonDcaReportSummary
     }
 
     return {
-        label: "Polygon Reverse-DCA",
+        label: settingsRows.some((s) => s.chain === "solana") ? "Reverse-DCA (GEOD pe Solana, restul pe Polygon)" : "Polygon Reverse-DCA",
         tokenCount: settingsRows.length,
         totalSoldUsd,
         totalReinvestedUsd,

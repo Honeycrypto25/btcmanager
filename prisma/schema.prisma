@@ -1501,6 +1501,9 @@ model PolygonTokenSettings {
   lastRunStatus String? // "ok" | "skipped" | "error"
   lastRunError  String? @db.Text
 
+  /// Where this bot trades: "polygon", "migrating" (paused while the GEOD move runs) or "solana" (GEOD only).
+  chain String @default("polygon")
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -1559,12 +1562,48 @@ model PolygonTokenLot {
   lastCheckedAt DateTime?
   notes         String?   @db.Text
 
+  /// "polygon" or "solana": where the buy-back order of this lot lives now.
+  chain           String    @default("polygon")
+  solanaOrderKey  String? // Jupiter Trigger order of a lot on Solana
+  /// Set when the lot was moved from Polygon: its profit was already paid out in USDC on Polygon, so it is never converted again.
+  migratedAt      DateTime?
+  /// The cbBTC deposit that used this lot's profit (Solana lots only).
+  profitDepositId String?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([userId, status])
   @@index([settingsId, status])
   @@index([userId, soldAt])
+}
+
+// GEOD on Solana: the profit of finished cycles, swapped into cbBTC and added as collateral to a Jupiter Lend position.
+model GeodProfitDeposit {
+  id               String    @id @default(cuid())
+  userId           String
+  createdAt        DateTime  @default(now())
+  usdc             Decimal   @db.Decimal(14, 4) // profit put in
+  cbbtc            Decimal   @default(0) @db.Decimal(20, 8) // cbBTC received
+  cbbtcPriceUsd    Decimal?  @db.Decimal(14, 2) // what was paid per cbBTC
+  status           String // "SWAPPING" | "SWAPPED" | "DEPOSITED"
+  swapSignature    String?
+  depositSignature String?
+  depositedAt      DateTime?
+  error            String?   @db.Text
+
+  @@index([userId, createdAt])
+}
+
+// The one USDC transfer of the GEOD move from Polygon to Solana (kept so it can never be sent twice).
+model GeodMigration {
+  userId        String    @id
+  burnTxHash    String?
+  amountUsdc    Decimal?  @db.Decimal(14, 6)
+  burnedAt      DateTime?
+  forwardTxHash String?
+  arrivedAt     DateTime?
+  updatedAt     DateTime  @updatedAt
 }
 
 // One row per user — the sweep toggle lives HERE rather than on

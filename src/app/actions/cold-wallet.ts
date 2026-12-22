@@ -6,6 +6,7 @@ import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { getSolPriceUsd, getTokenPriceUsd } from "@/lib/solana/jupiter";
 import { EVA_MINT } from "@/lib/solana/constants";
+import { CBBTC_MINT } from "@/lib/geod/constants";
 import { priceForSweep } from "@/lib/sweep-price";
 
 /**
@@ -18,7 +19,7 @@ import { priceForSweep } from "@/lib/sweep-price";
  * an estimate, rather than leaving the month at $0.
  */
 
-export type ColdAsset = "SOL" | "EVA" | "USDC";
+export type ColdAsset = "SOL" | "EVA" | "USDC" | "cbBTC";
 
 export interface ColdWalletSweep {
     id: string;
@@ -111,6 +112,9 @@ export async function getColdWalletData(): Promise<ColdWalletData> {
     const userId = await requireUserId();
     const success = { userId, status: "SUCCESS" };
 
+    // GEOD profit on Solana leaves as cbBTC collateral (not as a transfer to the wallet).
+    const cbbtc = await db.geodProfitDeposit.findMany({ where: { userId, status: "DEPOSITED" }, orderBy: { createdAt: "desc" } });
+
     const [sol, eva, usdc, failedCounts] = await Promise.all([
         db.solanaSweep.findMany({ where: success, orderBy: { createdAt: "desc" } }),
         db.evaSweep.findMany({ where: success, orderBy: { createdAt: "desc" } }),
@@ -155,6 +159,11 @@ export async function getColdWalletData(): Promise<ColdWalletData> {
             ...price(s.priceUsd, s.createdAt, null), manual: s.manual, txId: s.txHash,
             txUrl: s.txHash ? `https://polygonscan.com/tx/${s.txHash}` : null,
         })),
+        ...cbbtc.map((d) => ({
+            id: d.id, asset: "cbBTC" as const, createdAt: (d.depositedAt ?? d.createdAt).toISOString(), amount: Number(d.cbbtc),
+            ...price(d.cbbtcPriceUsd, d.createdAt, null), manual: false, txId: d.depositSignature, target: "lend" as const,
+            txUrl: d.depositSignature ? `https://solscan.io/tx/${d.depositSignature}` : null,
+        })),
     ].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 
     // --- Current-month cycles per bot (UTC month boundaries) ---
@@ -167,7 +176,7 @@ export async function getColdWalletData(): Promise<ColdWalletData> {
     const [solSet, evaSet, polySettings, solCyc, evaCyc, polyCyc] = await Promise.all([
         db.solanaSettings.findUnique({ where: { userId }, select: { id: true } }),
         db.evaSettings.findUnique({ where: { userId }, select: { id: true } }),
-        db.polygonTokenSettings.findMany({ where: { userId }, select: { id: true, tokenSymbol: true }, orderBy: { createdAt: "asc" } }),
+        db.polygonTokenSettings.findMany({ where: { userId }, select: { id: true, tokenSymbol: true, chain: true }, orderBy: { createdAt: "asc" } }),
         db.solanaLot.findMany({ where: { userId, status: filled, soldAt: sinceLast }, select: { soldAt: true, solRemaining: true } }),
         db.evaLot.findMany({ where: { userId, status: filled, soldAt: sinceLast }, select: { soldAt: true, evaRemaining: true } }),
         db.polygonTokenLot.findMany({ where: { userId, status: filled, filledAt: sinceLast }, select: { settingsId: true, filledAt: true, usdcProfit: true } }),
@@ -198,7 +207,7 @@ export async function getColdWalletData(): Promise<ColdWalletData> {
     if (evaSet || evaCyc.length) botCycles.push({ key: "eva", label: "EVA DCA", chain: "Solana", profitAsset: "EVA", ...evaT });
     for (const ps of polySettings) {
         const t = tally(polyCyc.filter((l) => l.settingsId === ps.id), (r) => r.filledAt, (r) => Number(r.usdcProfit));
-        botCycles.push({ key: `poly-${ps.id}`, label: `${ps.tokenSymbol} Reverse-DCA`, chain: "Polygon", profitAsset: "USDC", ...t });
+        botCycles.push({ key: `poly-${ps.id}`, label: `${ps.tokenSymbol} Reverse-DCA`, chain: ps.chain === "solana" ? "Solana" : "Polygon", profitAsset: "USDC", ...t });
     }
 
     // All-time cycle profit per Polygon token (the sweeps themselves are not
@@ -220,12 +229,13 @@ export async function getColdWalletData(): Promise<ColdWalletData> {
     // Current prices only for assets that were swept or have a bot — avoids
     // hitting Jupiter/1inch for nothing (e.g. on an instance with no bots).
     const has = (a: ColdAsset) => sweeps.some((s) => s.asset === a) || botCycles.some((b) => b.profitAsset === a);
+    const pCbbtc = has("cbBTC") ? await priceForSweep(() => getTokenPriceUsd(CBBTC_MINT)) : null;
     const [pSol, pEva] = await Promise.all([
         has("SOL") ? priceForSweep(getSolPriceUsd) : null,
         has("EVA") ? priceForSweep(() => getTokenPriceUsd(EVA_MINT)) : null,
     ]);
 
-    const currentPrices: Record<ColdAsset, number | null> = { SOL: pSol, EVA: pEva, USDC: 1 };
+    const currentPrices: Record<ColdAsset, number | null> = { SOL: pSol, EVA: pEva, USDC: 1, cbBTC: pCbbtc };
 
     return {
         sweeps,

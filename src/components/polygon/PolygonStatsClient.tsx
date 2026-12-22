@@ -59,6 +59,8 @@ interface LotDTO {
     usdcProfit: string;
     sellTxHash: string | null;
     oneInchOrderHash: string | null;
+    chain?: string;
+    migratedAt?: string | null;
     targetPriceUsd: string | null;
     tokenReacquired: string | null;
     usdcSpent: string | null;
@@ -165,9 +167,10 @@ function StatCard({ label, value, icon: Icon, valueColor, hint }: { label: strin
 }
 
 function PolygonscanLink({ hash, label = "Vezi ↗" }: { hash: string; label?: string }) {
+    // EVM hashes start with 0x; a Solana signature does not.
     return (
         <a
-            href={`https://polygonscan.com/tx/${hash}`}
+            href={hash.startsWith("0x") ? `https://polygonscan.com/tx/${hash}` : `https://solscan.io/tx/${hash}`}
             target="_blank"
             rel="noreferrer"
             className="underline decoration-dotted hover:text-foreground"
@@ -1153,7 +1156,7 @@ function LotsTable({ single, lots: tableLots, symbolBySettingsId, priceBySetting
                                 </td>
                                 {isAdmin && (
                                     <td className="py-2 text-xs">
-                                        {isOpen ? (
+                                        {isOpen && lot.chain !== "solana" ? (
                                             <>
                                                 <Button variant="outline" size="sm" onClick={() => handleBuyNow(lot)} disabled={busyLotId !== null}>
                                                     {busyLotId === lot.id ? "Se cumpără…" : "Cumpără acum"}

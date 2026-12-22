@@ -100,6 +100,7 @@ const CATALOG: { label: string; category: string; note?: string; vars: { key: st
         vars: [
             { key: "POLYGON_RPC_URL", description: "Endpoint RPC Polygon — implicit polygon-rpc.com dacă lipsește.", required: false },
             { key: "POLYGON_SWEEP_DESTINATION", description: "Adresa cold-wallet pentru retragerile lunare de USDC.", required: false },
+            { key: "SOLANA_GEOD_PRIVATE_KEY", description: "Cheia wallet-ului Solana dedicat botului GEOD (base58).", required: false },
             { key: "ONEINCH_API_KEY", description: "Cheie API 1inch — necesară pentru swap-uri și ordinele limită de răscumpărare.", required: false },
         ],
     },

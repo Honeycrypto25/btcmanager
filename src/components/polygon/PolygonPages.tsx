@@ -44,8 +44,26 @@ export async function PolygonBotPage({ tokenKey }: { tokenKey: PolygonTokenKey }
     );
     const tokenSettings = allSettings.filter((s) => sameAddress(s.tokenAddress, token.address));
 
+    const onSolana = tokenSettings.some((s) => s.chain !== "polygon");
+
     return (
         <DashboardLayout>
+            {onSolana && (
+                <div className="mx-auto max-w-7xl px-4 pt-4 sm:px-6">
+                    <p className="rounded-xl border border-amber-400/30 bg-amber-400/10 px-4 py-3 text-sm text-amber-100" data-testid="geod-solana-banner">
+                        {tokenSettings.some((s) => s.chain === "solana")
+                            ? "Botul GEOD lucrează acum pe Solana. Soldurile și gazul de mai jos sunt ale wallet-ului de Polygon."
+                            : "Botul GEOD se mută pe Solana: pe Polygon este oprit."}
+                        {isAdmin && (
+                            <>
+                                {" "}
+                                <a className="underline" href="/polygon/geod/migrate">Mutare și wallet Solana</a> ·{" "}
+                                <a className="underline" href="/polygon/geod/profit">Profit în cbBTC și împrumut</a>
+                            </>
+                        )}
+                    </p>
+                </div>
+            )}
             <PolygonClient
                 tokenKey={tokenKey}
                 tokenName={token.name}

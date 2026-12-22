@@ -179,7 +179,7 @@ async function buildAndSimulate(connection: Connection, keypair: Keypair, rawIns
  * come; if that does not simulate cleanly (native SOL must be wrapped first), tries again with the SOL wrapped
  * into a wSOL account that is closed afterwards. If neither simulates, the error and logs are returned.
  */
-export async function prepareLendDeposit(connection: Connection, keypair: Keypair, args: { owner: string; vaultId: number; positionId: number; lamports: bigint }): Promise<PreparedDeposit> {
+export async function prepareLendDeposit(connection: Connection, keypair: Keypair, args: { owner: string; vaultId: number; positionId: number; lamports: bigint; /** the collateral is an SPL token (e.g. cbBTC): `lamports` is its raw amount and no SOL is wrapped */ spl?: boolean }): Promise<PreparedDeposit> {
     const signer = keypair.publicKey;
     const op = await fetchOperateInstructions({ signer: signer.toBase58(), owner: args.owner, vaultId: args.vaultId, positionId: args.positionId, colAmount: args.lamports.toString(), debtAmount: "0" });
     if (op.nftId != null && op.nftId !== args.positionId) throw new Error(`Jupiter a returnat poziția #${op.nftId}, nu #${args.positionId} — nu depun.`);
@@ -187,7 +187,8 @@ export async function prepareLendDeposit(connection: Connection, keypair: Keypai
     const tables = await loadTables(connection, op.addressLookupTableAddresses ?? []);
 
     const direct = await buildAndSimulate(connection, keypair, ixs, tables, "direct");
-    if (direct.simulation.ok) return direct;
+    // For an SPL collateral the wSOL fallback below would move native SOL instead — never do that.
+    if (direct.simulation.ok || args.spl) return direct;
 
     const wsol = new PublicKey(SOL_MINT);
     const ata = await getAssociatedTokenAddress(wsol, signer);

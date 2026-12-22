@@ -79,7 +79,7 @@ export async function runPolygonSweepForUser(userId: string, force = false): Pro
 
     const RESERVE_SAFETY_MARGIN = 1.1;
     const pendingLots = await db.polygonTokenLot.findMany({
-        where: { userId, status: { in: ["OPEN", "PENDING_BUYBACK_ORDER"] } },
+        where: { userId, chain: "polygon", status: { in: ["OPEN", "PENDING_BUYBACK_ORDER"] } },
     });
     const reservedUsdc = pendingLots.reduce((sum, lot) => sum + Number(lot.usdcToBuyback), 0) * RESERVE_SAFETY_MARGIN;
 

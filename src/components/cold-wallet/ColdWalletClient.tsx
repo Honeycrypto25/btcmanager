@@ -12,6 +12,7 @@ const ASSETS: { key: ColdAsset; chain: string; color: string; decimals: number }
     { key: "SOL", chain: "Solana", color: "#a970ff", decimals: 4 },
     { key: "EVA", chain: "Solana", color: "#52c98a", decimals: 2 },
     { key: "USDC", chain: "Polygon", color: "#e8875f", decimals: 2 },
+    { key: "cbBTC", chain: "Solana", color: "#f7931a", decimals: 8 },
 ];
 const ASSET_META = Object.fromEntries(ASSETS.map((a) => [a.key, a])) as Record<ColdAsset, (typeof ASSETS)[number]>;
 const MONTHS = ["Ian", "Feb", "Mar", "Apr", "Mai", "Iun", "Iul", "Aug", "Sep", "Oct", "Noi", "Dec"];
@@ -565,7 +566,7 @@ export function ColdWalletClient({ data }: { data: ColdWalletData }) {
                                                         <span aria-hidden className="h-2 w-2 rounded-sm" style={{ background: ASSET_META[s.asset].color }} />
                                                         {s.asset} <span className="text-faint">{ASSET_META[s.asset].chain}</span>
                                                         {s.target === "lend" && (
-                                                            <span title="Depus ca extra-colateral în împrumutul Jupiter Lend, nu transferat în portofel" className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] text-amber-200">
+                                                            <span title="Depus ca extra-colateral într-un împrumut Jupiter Lend, nu transferat în portofel" className="rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] text-amber-200">
                                                                 în împrumut
                                                             </span>
                                                         )}

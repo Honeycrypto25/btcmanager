@@ -46,7 +46,7 @@ import { cn } from '@/components/ui/core';
 import { signOut, useSession } from 'next-auth/react';
 import { PageRefreshButton } from './PageRefreshButton';
 
-type NavLeaf = { name: string; href: string; icon: React.ElementType };
+type NavLeaf = { name: string; href: string; icon: React.ElementType; adminOnly?: boolean };
 type NavSection = { section: string; items: NavLeaf[]; sectionKey?: string };
 type NavEntry = NavLeaf | NavSection;
 
@@ -106,6 +106,8 @@ const navEntries: NavEntry[] = [
         items: [
             { name: 'Reverse-DCA', href: '/polygon/geod', icon: Repeat },
             { name: 'Statistici', href: '/polygon/geod/stats', icon: BarChart3 },
+            { name: 'Profit în cbBTC', href: '/polygon/geod/profit', icon: TrendingUp, adminOnly: true },
+            { name: 'Mutare pe Solana', href: '/polygon/geod/migrate', icon: ArrowLeftRight, adminOnly: true },
         ],
     },
     {
@@ -276,7 +278,7 @@ export const Sidebar = ({ isOpen, toggle }: SidebarProps) => {
                                     {entry.section}
                                 </p>
                                 <nav className="space-y-0.5">
-                                    {entry.items.map((item) => renderLeaf(item, handleLinkClick))}
+                                    {entry.items.filter((item) => !item.adminOnly || isAdmin).map((item) => renderLeaf(item, handleLinkClick))}
                                 </nav>
                             </div>
                         );

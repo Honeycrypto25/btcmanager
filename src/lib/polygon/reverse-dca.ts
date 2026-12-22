@@ -15,6 +15,7 @@ import {
 } from "./oneinch";
 import { USDC_ADDRESS, USDC_DECIMALS } from "./constants";
 import { notifyTokenSold, notifyRebuyOrderPlaced, notifyRebuyFilled } from "@/lib/email/tx-notify";
+import { convertGeodProfit, reconcileGeodOrders, runGeodSolana } from "@/lib/geod/bot";
 
 /** How long a placed buy-back order stays valid for before it expires unfilled. 90 days — same as Base/BNB's take-profit orders, no cost to leaving it open (gasless to place). */
 const ORDER_EXPIRATION_SECONDS = 90 * 24 * 60 * 60;
@@ -43,7 +44,7 @@ interface ReconcileResult {
  * take-profit sell, where the wallet is the maker of the traded token).
  */
 async function reconcileOpenLots(settings: PolygonTokenSettings): Promise<ReconcileResult> {
-    const openLots = await db.polygonTokenLot.findMany({ where: { settingsId: settings.id, status: "OPEN" } });
+    const openLots = await db.polygonTokenLot.findMany({ where: { settingsId: settings.id, chain: "polygon", status: "OPEN" } });
     const result: ReconcileResult = { checked: openLots.length, filled: 0, cancelled: 0 };
     if (openLots.length === 0) return result;
 
@@ -106,6 +107,11 @@ async function reconcileOpenLots(settings: PolygonTokenSettings): Promise<Reconc
 export async function reconcilePolygonOrdersForSettings(settingsId: string): Promise<ReconcileResult> {
     const settings = await db.polygonTokenSettings.findUnique({ where: { id: settingsId } });
     if (!settings) return { checked: 0, filled: 0, cancelled: 0 };
+    if (settings.chain === "solana") {
+        const r = await reconcileGeodOrders(settings);
+        if (r.filled > 0) await convertGeodProfit(settings.userId).catch((e) => console.error("convertGeodProfit failed", e));
+        return r;
+    }
     return reconcileOpenLots(settings);
 }
 
@@ -117,7 +123,7 @@ export async function reconcilePolygonOrdersForSettings(settingsId: string): Pro
  * retryPendingSellOrders in src/lib/evm/dca.ts.
  */
 async function retryPendingBuybackOrders(settings: PolygonTokenSettings, wallet: Wallet): Promise<void> {
-    const stuckLots = await db.polygonTokenLot.findMany({ where: { settingsId: settings.id, status: "PENDING_BUYBACK_ORDER" } });
+    const stuckLots = await db.polygonTokenLot.findMany({ where: { settingsId: settings.id, chain: "polygon", status: "PENDING_BUYBACK_ORDER" } });
     for (const lot of stuckLots) {
         try {
             const targetPriceUsd = Number(lot.sellPriceUsd) * (1 - Number(settings.buybackDipPercent) / 100);
@@ -186,6 +192,8 @@ export async function runPolygonReverseDcaForSettings(settingsId: string, opts: 
     const settings = await db.polygonTokenSettings.findUnique({ where: { id: settingsId } });
     if (!settings) return { settingsId, tokenSymbol: "?", action: "skipped", reason: "not found" };
     if (!settings.enabled) return { settingsId, tokenSymbol: settings.tokenSymbol, action: "skipped", reason: "disabled" };
+    if (settings.chain === "migrating") return { settingsId, tokenSymbol: settings.tokenSymbol, action: "skipped", reason: "moving to Solana" };
+    if (settings.chain === "solana") return { settingsId, tokenSymbol: settings.tokenSymbol, ...(await runGeodSolana(settings, { force })) };
 
     try {
         await reconcileOpenLots(settings);
@@ -490,6 +498,7 @@ async function attemptBuybackNow(
 export async function executeBuybackNow(userId: string, lotId: string): Promise<BuybackNowResult> {
     const lot = await db.polygonTokenLot.findFirst({ where: { id: lotId, userId } });
     if (!lot) throw new Error("Lotul nu există.");
+    if (lot.chain === "solana") throw new Error("Ordinul e pe Solana (Jupiter): se execută singur când prețul ajunge la țintă.");
     const settings = await db.polygonTokenSettings.findFirst({ where: { id: lot.settingsId, userId } });
     if (!settings) throw new Error("Setările acestui token nu mai există.");
     const wallet = loadConnectedBotWallet();
@@ -515,7 +524,7 @@ export async function executeBuybackNow(userId: string, lotId: string): Promise<
  * next pass to retry (see attemptBuybackNow).
  */
 export async function forceStuckPolygonBuybacks(settings: PolygonTokenSettings, wallet: Wallet): Promise<{ forced: number; skipped: number }> {
-    const openLots = await db.polygonTokenLot.findMany({ where: { settingsId: settings.id, status: "OPEN" }, orderBy: { soldAt: "asc" } });
+    const openLots = await db.polygonTokenLot.findMany({ where: { settingsId: settings.id, chain: "polygon", status: "OPEN" }, orderBy: { soldAt: "asc" } });
     let forced = 0;
     let skipped = 0;
     for (const lot of openLots) {

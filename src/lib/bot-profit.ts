@@ -75,7 +75,7 @@ export async function getBotProfits(userId: string): Promise<BotProfit[]> {
         const open = await db.polygonTokenLot.count({ where: { settingsId: s.id, status: "OPEN" } });
         out.push({
             key: `poly-${s.id}`,
-            label: `Polygon (${s.tokenSymbol})`,
+            label: `${s.chain === "solana" ? "Solana" : "Polygon"} (${s.tokenSymbol})`,
             href: s.tokenSymbol === "MYST" ? "/polygon/myst/stats" : "/polygon/geod/stats",
             profit30d: cur.total,
             profitPrev30d: prev.total,
@@ -150,7 +150,7 @@ export async function getBotPeriodReport(start: Date, end: Date): Promise<BotPer
     const [sol, eva, polySettings, polySales, polyFills] = await Promise.all([
         db.solanaLot.findMany({ where: dcaWhere, select: sel }),
         db.evaLot.findMany({ where: dcaWhere, select: sel }),
-        db.polygonTokenSettings.findMany({ select: { id: true, tokenSymbol: true }, orderBy: { createdAt: "asc" } }),
+        db.polygonTokenSettings.findMany({ select: { id: true, tokenSymbol: true, chain: true }, orderBy: { createdAt: "asc" } }),
         db.polygonTokenLot.findMany({
             where: { status: { not: "FAILED" }, soldAt: { gte: prevStart, lt: end } },
             select: { settingsId: true, soldAt: true, usdcProfit: true },
@@ -175,7 +175,7 @@ export async function getBotPeriodReport(start: Date, end: Date): Promise<BotPer
         dcaRow("EVA", eva),
     ];
     for (const s of polySettings) {
-        const row: BotPeriodRow = { label: `Polygon (${s.tokenSymbol})`, cycles: 0, profit: 0, prevCycles: 0, prevProfit: 0 };
+        const row: BotPeriodRow = { label: `${s.chain === "solana" ? "Solana" : "Polygon"} (${s.tokenSymbol})`, cycles: 0, profit: 0, prevCycles: 0, prevProfit: 0 };
         for (const l of polySales) {
             if (l.settingsId !== s.id) continue;
             const v = Number(l.usdcProfit);

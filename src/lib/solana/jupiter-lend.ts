@@ -5,6 +5,7 @@ import { getPriceLevelHistory } from "./lend-price-history";
 import { readLendSnapshots, recordLendSnapshots } from "./lend-snapshots";
 import { getLendExtras, type LendExtras } from "./lend-extras";
 import { chainLendTransactions, solPriceAt } from "./lend-chain-history";
+import { GEOD_LEND_OWNER } from "@/lib/geod/constants";
 
 /**
  * Read-only view of Jupiter Lend borrow positions (the position NFTs from
@@ -117,7 +118,8 @@ const pct1e2 = (v?: string) => (num(v) != null ? num(v)! / 10000 : null);
 const toApy = (apr: number | null) => (apr == null ? null : (1 + apr / 365) ** 365 - 1);
 
 export function lendWallets(): string[] {
-    const list = (process.env.JUPITER_LEND_WALLETS || process.env.SOLANA_SWEEP_DESTINATION || "")
+    // The GEOD bot's collateral position (#1327) is always listed, whatever wallets the env names.
+    const list = `${process.env.JUPITER_LEND_WALLETS || process.env.SOLANA_SWEEP_DESTINATION || ""},${GEOD_LEND_OWNER}`
         .split(",")
         .map((s) => s.trim())
         .filter(Boolean);

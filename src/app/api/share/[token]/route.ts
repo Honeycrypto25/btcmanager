@@ -7,6 +7,9 @@ import { readVisitor } from "@/lib/share/visitor";
 import { SHARE_CSS } from "@/lib/share/theme";
 import { getBotUptime } from "@/lib/bot-uptime";
 import { areaChart, barChart, donut, esc, lineChart, sparkline, type TipRow } from "@/lib/share/svg";
+import { getTokenPriceUsd as getSolanaTokenPriceUsd } from "@/lib/solana/jupiter";
+import { getGeodInvestment } from "@/lib/geod/summary";
+import { GEOD_MINT } from "@/lib/geod/constants";
 
 /**
  * Public, read-only stats page for ONE Polygon token, reached by a secret
@@ -90,7 +93,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
         orderBy: { soldAt: "desc" },
     });
     const [price, uptime] = await Promise.all([
-        getTokenPriceUsd(settings.tokenAddress, settings.tokenDecimals, USDC_ADDRESS).catch(() => null),
+        (settings.chain === "solana" ? getSolanaTokenPriceUsd(GEOD_MINT) : getTokenPriceUsd(settings.tokenAddress, settings.tokenDecimals, USDC_ADDRESS)).catch(() => null),
         getBotUptime({ userId: link.userId, bot: `POLYGON:${settings.tokenSymbol}`, label: settings.tokenSymbol, enabled: settings.enabled, intervalHours: settings.intervalHours, settingsId: settings.id }).catch(() => null),
     ]);
 
@@ -418,6 +421,18 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
 
     // ---- compose
     const priceChip = vsAvg === null ? "" : `<span class="chip ${vsAvg > 0.05 ? "up" : vsAvg < -0.05 ? "down" : "flat"}">${pct(vsAvg)} vs. media vânzărilor</span>`;
+    // What the Solana profit turned into: cbBTC held as collateral (all of it, both partners' shares).
+    let investHtml = "";
+    if (settings.tokenSymbol.toUpperCase() === "GEOD" && settings.chain === "solana") {
+        const inv = await getGeodInvestment(link.userId);
+        const change = inv.valueNow === null ? null : inv.valueNow - inv.investedUsd;
+        const changeText = change === null ? "preț indisponibil" : `${change >= 0 ? "+" : "−"}${usd(Math.abs(change))}${inv.investedUsd > 0 ? ` (${pct((change / inv.investedUsd) * 100)})` : ""}`;
+        const card = (k: string, v: string, sub: string) => `<div class="card tile g"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+        const each = SPLIT.map((p) => `${esc(p.name)} ${p.pct}%: pus ${usd((inv.investedUsd * p.pct) / 100)}, acum ${inv.valueNow === null ? "—" : usd((inv.valueNow * p.pct) / 100)}`).join(" · ");
+        investHtml = `<div class="section" id="investitie"><h2>Profitul investit în cbBTC</h2><div class="grid g4">${card("Profit pus în cbBTC", usd(inv.investedUsd), "dolari făcuți din GEOD pe Solana")}${card("cbBTC cumpărat", inv.cbbtc.toFixed(8), "ținut ca garanție în Jupiter Lend")}${card("Valoare acum", inv.valueNow === null ? "—" : usd(inv.valueNow), inv.cbbtcPriceNow ? `la ${usd(inv.cbbtcPriceNow)} / cbBTC` : "")}${card("Diferență", changeText, "față de dolarii puși")}</div>
+<div class="card"><p class="note">${each}. În așteptare de convertit: ${usd(inv.waitingUsd)}. Profitul de dinaintea mutării a rămas în USDC.</p></div></div>`;
+    }
+
     const body = `<div class="nav"><span class="brand"><i></i>${sym}</span><a class="l" href="#rezumat">Rezumat</a>${uptime ? '<a class="l" href="#strike">Activitate</a>' : ""}<a class="l" href="#comparatie">30 vs 30</a><a class="l" href="#evolutie">Evoluție</a>${openCards ? '<a class="l" href="#ordine">Ordine active</a>' : ""}<a class="l" href="#luni">Pe luni</a><a class="l" href="#cicluri">Cicluri</a><span class="live"><b></b>date live</span></div>
 <div class="hero" id="rezumat">
 <div class="hero-top"><div class="ident"><div class="badge">${sym.slice(0, 4)}</div><div><h1>${name} · Reverse-DCA</h1><p class="sub">Vânzări, ordine de răscumpărare și profit · actualizat ${now.toLocaleString("ro-RO")}</p></div></div>
@@ -429,6 +444,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
 <div class="hs"><div class="k">Ordine active</div><div class="v" style="color:var(--amb)">${openLots.length + pendingLots.length}</div><div class="s">${usd(lockedUsd)} blocați</div></div>
 </div></div>
 <div class="section"><h2>Cifre cheie</h2><div class="grid g4">${kpis}</div></div>
+${investHtml}
 ${strikeHtml ? `<div class="section" id="strike"><h2>Activitatea botului</h2>${strikeHtml}</div>` : ""}
 <div class="section" id="comparatie"><h2>Ultimele 30 de zile vs. cele anterioare</h2><div class="card"><p class="note">Profitul se numără în luna în care s-a executat răscumpărarea; vânzările și ciclurile, după data vânzării.</p>${compareHtml}</div></div>
 <div class="section" id="evolutie"><h2>Evoluție</h2><div class="grid g2">

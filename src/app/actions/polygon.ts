@@ -13,6 +13,10 @@ import { projectBuys } from "@/lib/solana/fuel-schedule";
 import { getTokenPriceUsd, getNativePriceUsd } from "@/lib/polygon/oneinch";
 import { ALLOWED_TOKENS, MIN_LIMIT_ORDER_USD, USDC_ADDRESS } from "@/lib/polygon/constants";
 import type { PolygonTokenSettings } from "@prisma/client";
+import { getTokenPriceUsd as getSolanaTokenPriceUsd } from "@/lib/solana/jupiter";
+import { getSplTokenBalance } from "@/lib/solana/wallet";
+import { geodWalletAddress } from "@/lib/geod/wallet";
+import { GEOD_MINT } from "@/lib/geod/constants";
 
 async function requireUserId(): Promise<string> {
     const cachedUser = pageCacheUserId(); // set while a page's data is being cached (no cookies there)
@@ -60,7 +64,7 @@ export async function getPolygonCurrentPrices(): Promise<PolygonCurrentPrice[]> 
         settingsRows.map(async (s: PolygonTokenSettings) => ({
             settingsId: s.id,
             tokenSymbol: s.tokenSymbol,
-            priceUsd: await getTokenPriceUsd(s.tokenAddress, s.tokenDecimals, USDC_ADDRESS).catch(() => null),
+            priceUsd: await (s.chain === "solana" ? getSolanaTokenPriceUsd(GEOD_MINT) : getTokenPriceUsd(s.tokenAddress, s.tokenDecimals, USDC_ADDRESS)).catch(() => null),
         }))
     );
 }
@@ -367,10 +371,11 @@ export async function getPolygonFuelStatus(): Promise<{ tokens: PolygonTokenFuel
         await Promise.all(
             settingsRows.map(async (s: PolygonTokenSettings): Promise<PolygonTokenFuel | null> => {
                 try {
-                    const [tokenBalance, priceUsd] = await Promise.all([
-                        getTokenBalance(s.tokenAddress, s.tokenDecimals, s.walletAddress),
-                        getTokenPriceUsd(s.tokenAddress, s.tokenDecimals, USDC_ADDRESS),
-                    ]);
+                    const [tokenBalance, priceUsd] = await Promise.all(
+                        s.chain === "solana"
+                            ? [geodWalletAddress().then((a) => getSplTokenBalance(a, GEOD_MINT)), getSolanaTokenPriceUsd(GEOD_MINT)]
+                            : [getTokenBalance(s.tokenAddress, s.tokenDecimals, s.walletAddress), getTokenPriceUsd(s.tokenAddress, s.tokenDecimals, USDC_ADDRESS)],
+                    );
                     const sellAmountUsd = Number(s.sellAmountUsd);
                     const tokensPerCycle = Math.max(0, Math.floor(sellAmountUsd / priceUsd));
                     const plan = projectBuys({ lastRunAt: s.lastRunAt ? s.lastRunAt.getTime() : null, intervalHours: s.intervalHours, balance: tokenBalance, buyAmount: tokensPerCycle, now });
