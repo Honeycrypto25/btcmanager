@@ -5,7 +5,7 @@ import { getPriceLevelHistory } from "./lend-price-history";
 import { readLendSnapshots, recordLendSnapshots } from "./lend-snapshots";
 import { getLendExtras, type LendExtras } from "./lend-extras";
 import { chainLendTransactions, solPriceAt } from "./lend-chain-history";
-import { GEOD_LEND_OWNER } from "@/lib/geod/constants";
+import { CBBTC_MINT, GEOD_LEND_OWNER } from "@/lib/geod/constants";
 
 /**
  * Read-only view of Jupiter Lend borrow positions (the position NFTs from
@@ -250,7 +250,7 @@ export interface LendAction {
     at: string; // ISO
     signature: string;
     signer: string; // wallet that signed the transaction
-    source?: "fluid" | "chain"; // chain = read from Solana because Fluid's history does not list it (yet)
+    source?: "fluid" | "chain" | "platform"; // chain = read from Solana, platform = the GEOD bot's own record — both because Fluid's history does not list it (yet)
     status: string;
     collateralIn: number; // token units
     collateralOut: number;
@@ -455,7 +455,8 @@ async function chainActionsFor(p: LendPosition, fluid: LendAction[], wallets: st
         const signers = [...ok].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 6).map((a) => a.signer).filter(Boolean);
         const scan = Array.from(new Set([p.owner, ...wallets, ...signers])).slice(0, 4);
         const scanned = await chainLendTransactions(scan, new Set(fluid.map((a) => a.signature)), [dep.signature, pay.signature], newest - 60_000);
-        const txs = scanned.txs;
+        // operations of the cbBTC vault (e.g. its USDC borrow) are not part of this SOL position
+        const txs = scanned.txs.filter((t) => !t.mints.includes(CBBTC_MINT));
         const rows: LendAction[] = [];
         let n = 0;
         for (const t of txs) {
@@ -517,16 +518,18 @@ export async function getLendOverview(opts: { record?: boolean } = {}): Promise<
             ]);
             try {
                 const fluidActions = await fetchActions(p.vaultId, p.id, p.decimals.collateral, p.decimals.debt);
-                // Fluid's indexer can fall behind: add what the chain shows for this position (only when it is the only one).
+                // Fluid's indexer can fall behind: add what the chain shows (the completion only understands SOL/USDC;
+                // with two SOL positions it could not tell them apart, so it stays off then).
                 let actions = fluidActions;
-                if (base.positions.length === 1) {
+                const isSolPos = (x: LendPosition) => /^w?sol$/i.test(x.collateral.symbol);
+                if (isSolPos(p) && base.positions.filter(isSolPos).length === 1) {
                     const chain = await chainActionsFor(p, fluidActions, base.wallets);
                     actions = [...chain.rows, ...fluidActions].sort((a, b) => (a.at < b.at ? 1 : -1));
                     if (chain.error) chainNote = `Completarea istoricului de pe lanț a eșuat (${chain.error}). Tranzacțiile recente pot lipsi; reîncarcă pagina peste un minut.`;
                     else if (chain.failed > 0) chainNote = `${chain.failed} tranzacții nu au putut fi citite de pe lanț (limita de cereri a nodului RPC). Reîncarcă pagina peste un minut, vor fi încercate din nou.`;
                     else if (chain.incomplete) chainNote = "Un portofel are foarte multe tranzacții după ultima din istoricul Fluid, deci cele mai vechi operațiuni Lend pot lipsi din completarea de pe lanț.";
-                } else if (base.positions.length > 1) {
-                    chainNote = "Cu mai multe poziții nu completez istoricul de pe lanț: dacă Fluid întârzie, tranzacțiile recente pot lipsi.";
+                } else if (isSolPos(p)) {
+                    chainNote = "Cu mai multe poziții SOL nu completez istoricul de pe lanț: dacă Fluid întârzie, tranzacțiile recente pot lipsi.";
                 }
                 const interest = computeInterest(p, actions);
                 return { ...p, actions, interest, curve: interestCurve(p, actions, interest), snapshots, liqHistory, extras };

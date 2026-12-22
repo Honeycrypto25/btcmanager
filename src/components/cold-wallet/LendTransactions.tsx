@@ -150,6 +150,8 @@ export function LendTransactions({
     const types = useMemo(() => Array.from(new Set(rows.map((r) => r.type))), [rows]);
     const isSweep = (r: Row) => Boolean(sweeps[r.signature]);
     const sweepRows = useMemo(() => rows.filter(isSweep), [rows, sweeps]); // eslint-disable-line react-hooks/exhaustive-deps
+    // the sweep chart and the two special filters belong to the SOL loan only
+    const solSelected = posKey === "all" || lend.positions.some((p) => `${p.vaultId}-${p.id}` === posKey && /^w?sol$/i.test(p.collateral.symbol));
     const isRepay = (r: Row) => Boolean(repays[r.signature]);
     const repayCount = rows.filter(isRepay).length;
     const keyOf = (p: LendPositionFull) => `${p.vaultId}-${p.id}`;
@@ -227,6 +229,8 @@ export function LendTransactions({
                                 aria-pressed={posKey === o.key}
                                 onClick={() => {
                                     setPosKey(o.key);
+                                    setSweepOnly(false);
+                                    setRepayOnly(false);
                                     setPage(1);
                                 }}
                                 className={cn("min-h-[32px] rounded-full border px-3 text-xs transition-colors", posKey === o.key ? "border-primary/50 bg-primary/10 text-foreground" : "border-white/10 bg-white/[0.03] text-muted hover:border-white/20")}
@@ -254,6 +258,7 @@ export function LendTransactions({
                 </div>
             </section>
 
+            {solSelected && (
             <Card className="space-y-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h2 className="font-display text-base font-medium text-foreground">Depuneri din retragerea lunară (ziua 2)</h2>
@@ -299,6 +304,7 @@ export function LendTransactions({
                     </ResponsiveContainer>
                 )}
             </Card>
+            )}
 
             <Card className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -331,6 +337,8 @@ export function LendTransactions({
                                 {t === "all" ? "Toate" : TYPE_LABEL[t] ?? t}
                             </button>
                         ))}
+                        {solSelected && (
+                            <>
                         <button
                             type="button"
                             aria-pressed={sweepOnly}
@@ -361,6 +369,8 @@ export function LendTransactions({
                         >
                             Plătite din platformă ({repayCount})
                         </button>
+                            </>
+                        )}
                     </div>
                 </div>
 
@@ -391,6 +401,9 @@ export function LendTransactions({
                                                 din retragerea lunară{sweeps[r.signature].manual ? " (manual)" : ""}
                                             </span>
                                         )}
+                                        {r.source === "platform" && (
+                                            <span className="ml-1.5 inline-block whitespace-nowrap rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[11px] text-amber-200">profit GEOD</span>
+                                        )}
                                         {r.source === "chain" && (
                                             <span
                                                 className="ml-1.5 inline-block whitespace-nowrap rounded-full border border-violet-400/30 bg-violet-400/10 px-2 py-0.5 text-[11px] text-violet-200"
@@ -416,7 +429,7 @@ export function LendTransactions({
                                         <span className={cn("text-xs", r.status === "success" ? "text-emerald-300" : "text-amber-300")}>{r.status === "success" ? "Reușită" : r.status}</span>
                                     </td>
                                     <td className="py-2.5 pr-4">
-                                        <Confirm chain={chain[r.signature]} inFluid={r.source !== "chain"} />
+                                        <Confirm chain={chain[r.signature]} inFluid={r.source === "fluid"} />
                                     </td>
                                     <td className="py-2.5">
                                         <a

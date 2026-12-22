@@ -87,6 +87,7 @@ export interface ChainLendTx {
     wallet: string;
     solDelta: number; // wallet's SOL change (fee and token-account rent removed); − = deposited
     usdcDelta: number; // wallet's USDC change; − = paid back
+    mints: string[]; // every token mint the transaction touches — tells which vault it belongs to
 }
 
 type Parsed = { lend: false } | ({ lend: true } & ChainLendTx);
@@ -117,7 +118,8 @@ async function parseTx(connection: Connection, signature: string, wallet: string
     sol += amountOf(post, WSOL_MINT) - amountOf(pre, WSOL_MINT);
     sol += (created - closed) * TOKEN_ACCOUNT_RENT_SOL;
     const usdc = amountOf(post, USDC_MINT) - amountOf(pre, USDC_MINT);
-    return { lend: true, signature, at: atIso, wallet, solDelta: sol, usdcDelta: usdc };
+    const mints = Array.from(new Set([...(meta.preTokenBalances ?? []), ...(meta.postTokenBalances ?? [])].map((b) => b.mint)));
+    return { lend: true, signature, at: atIso, wallet, solDelta: sol, usdcDelta: usdc, mints };
 }
 
 export interface ChainScan {
@@ -168,7 +170,7 @@ export async function chainLendTransactions(wallets: string[], known: Set<string
                     continue;
                 }
                 try {
-                    const parsed = await memo(["lend-chain-tx-v1", s.signature, wallet, programs.join(",")], FOREVER, async () => {
+                    const parsed = await memo(["lend-chain-tx-v2", s.signature, wallet, programs.join(",")], FOREVER, async () => {
                         await sleep(150); // only runs on a cache miss: keeps a first scan under the node's request limit
                         return parseTx(connection, s.signature, wallet, programs, at);
                     });
