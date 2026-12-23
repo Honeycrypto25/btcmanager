@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { Card, Button } from "@/components/ui/core";
 import { EvolutionCard, FlowCard, WeeklyCard, type AddrHist } from "./MiningCharts";
+import LastBlocks from "./LastBlocks";
 
 interface Owner {
     person: string;
@@ -1159,6 +1160,8 @@ export default function MiningSplit({
                     )}
                 </div>
             )}
+
+            {data.addresses.length > 0 && <LastBlocks addresses={data.addresses.map((x) => x.address)} />}
         </section>
     );
 }

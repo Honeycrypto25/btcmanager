@@ -23,7 +23,7 @@ const ORANGE = "#f7931a";
 const POOL_COLORS: Record<string, string> = { "Foundry USA": "#38bdf8", AntPool: "#34d399", F2Pool: "#a78bfa", ViaBTC: "#f472b6", SpiderPool: "#facc15", SECPOOL: "#fb7185" };
 const poolColor = (b: Block) => POOL_COLORS[b.extras?.pool?.name ?? ""] ?? "#94a3b8";
 
-/** The last 20 Bitcoin blocks: was any of them paid to one of the user's miner addresses? Refreshes every minute while the tab is visible. */
+/** The last 20 Bitcoin blocks: was any of them paid to one of the miners' reward addresses? Refreshes every minute while the tab is visible. */
 export default function LastBlocks({ addresses }: { addresses: string[] }) {
     const [blocks, setBlocks] = useState<Block[] | null>(null);
     const [now, setNow] = useState(0);
@@ -73,7 +73,7 @@ export default function LastBlocks({ addresses }: { addresses: string[] }) {
                         <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" /> Last {COUNT} blocks
                     </h2>
                     <p className={`text-sm ${wins ? "font-semibold text-primary-strong" : "text-muted"}`}>
-                        {!blocks ? "" : wins ? `🎉 ${wins} of them paid your address!` : "None of them is yours yet — every new block is a new draw."}
+                        {!blocks ? "" : wins ? `🎉 ${wins} of them paid our address!` : "None of them is ours yet — every new block is a new draw."}
                     </p>
                 </div>
 
@@ -104,7 +104,7 @@ export default function LastBlocks({ addresses }: { addresses: string[] }) {
                         </div>
                         {open && (
                             <div key={open.id} className="rise mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-border bg-background/50 px-4 py-3 text-sm">
-                                <span className={`font-semibold ${mine(open) ? "text-primary-strong" : "text-muted"}`}>{mine(open) ? "YOU WON" : "Not yours"}</span>
+                                <span className={`font-semibold ${mine(open) ? "text-primary-strong" : "text-muted"}`}>{mine(open) ? "WE WON" : "Not ours"}</span>
                                 <span className="font-mono text-foreground">#{open.height}</span>
                                 <span className="text-muted">{ago(open.timestamp, now)}</span>
                                 <span className="text-muted">
