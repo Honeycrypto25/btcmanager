@@ -2123,3 +2123,16 @@ model MiningPoolPing {
   @@index([t])
   @@index([host, port, t])
 }
+
+// One row per day: where the GEOD was (bot wallet + open buy-back orders), for the evolution chart.
+model GeodBalanceSnapshot {
+  id       String   @id @default(cuid())
+  userId   String
+  day      String // YYYY-MM-DD (UTC)
+  wallet   Float
+  inOrders Float
+  priceUsd Float?
+  at       DateTime @updatedAt
+
+  @@unique([userId, day])
+}

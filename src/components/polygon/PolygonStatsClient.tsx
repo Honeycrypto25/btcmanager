@@ -10,6 +10,8 @@ import { NearestOrdersCards } from "@/components/ui/NearestOrdersCards";
 import { Compare30Card, split30 } from "@/components/ui/Compare30Card";
 import { AmountAdviceCard } from "@/components/ui/AmountAdviceCard";
 import type { PolygonTokenFuel } from "@/app/actions/polygon";
+import { GeodHistoryChart } from "@/components/polygon/GeodHistoryChart";
+import type { GeodSnapshot } from "@/lib/geod/snapshots";
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
@@ -101,6 +103,8 @@ interface Props {
     tokenKey: string;
     tokenName: string;
     uptimes?: BotUptimeDTO[];
+    /** One GEOD balance point a day (GEOD page only, once the bot is on Solana). */
+    geodHistory?: GeodSnapshot[] | null;
     fuel?: { tokens: PolygonTokenFuel[]; errors?: string[]; gas: { nativeBalance: number; nativePriceUsd: number } | { error: string } | null } | null;
     tokenSettings: TokenSettingsDTO[];
     lots: LotDTO[];
@@ -213,7 +217,8 @@ function Pager({
     );
 }
 
-export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: allLots, sweeps, currentPrices, uptimes = [], fuel = null }: Props) {
+export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: allLots, sweeps, currentPrices, uptimes = [], fuel = null, geodHistory = null }: Props) {
+    const [showHistory, setShowHistory] = useState(false);
     const isAdmin = useIsAdmin();
     const [now] = useState(() => Date.now()); // fixed at mount — keeps render pure
     const [checking, setChecking] = useState(false);
@@ -622,12 +627,19 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                                 <StatCard label={`${f.tokenSymbol} în portofel`} value={count(f.tokenBalance)} icon={PiggyBank} hint={`${walletPct.toFixed(1)}% din total · ≈ ${worth(f.tokenBalance)}`} />
                                 <StatCard label="În ordine de cumpărare" value={count(inOrders)} icon={ListChecks} valueColor="text-amber-300" hint={`${total > 0 ? (100 - walletPct).toFixed(1) : "0.0"}% din total · ≈ ${worth(inOrders)} la prețul de acum`} />
-                                <StatCard label="Total" value={count(total)} icon={TrendingUp} valueColor="text-accent" hint={`≈ ${worth(total)} dacă se execută toate ordinele`} />
+                                {geodHistory ? (
+                                    <button type="button" onClick={() => setShowHistory(!showHistory)} aria-expanded={showHistory} className="rounded-2xl text-left ring-primary/40 transition hover:ring-1">
+                                        <StatCard label="Total" value={count(total)} icon={TrendingUp} valueColor="text-accent" hint={`≈ ${worth(total)} dacă se execută toate ordinele · ${showHistory ? "ascunde" : "vezi"} evoluția ${showHistory ? "▴" : "▾"}`} />
+                                    </button>
+                                ) : (
+                                    <StatCard label="Total" value={count(total)} icon={TrendingUp} valueColor="text-accent" hint={`≈ ${worth(total)} dacă se execută toate ordinele`} />
+                                )}
                             </div>
                             <div className="flex h-2.5 overflow-hidden rounded-full bg-white/[0.06]" role="img" aria-label={`${walletPct.toFixed(1)}% în portofel, restul în ordine`}>
                                 <div className="h-full bg-accent" style={{ width: `${walletPct}%` }} />
                                 <div className="h-full flex-1 bg-amber-400/70" style={{ display: total > 0 ? undefined : "none" }} />
                             </div>
+                            {showHistory && geodHistory && <GeodHistoryChart history={geodHistory} />}
                         </div>
                     );
                 })}

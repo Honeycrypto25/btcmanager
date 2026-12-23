@@ -1,3 +1,4 @@
+import { getGeodSnapshots, recordGeodSnapshot, type GeodSnapshot } from "@/lib/geod/snapshots";
 import { requireSectionAccess } from "@/lib/permissions";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { cachedPageData, sessionUserId } from "@/lib/page-cache";
@@ -103,6 +104,12 @@ export async function PolygonStatsPage({ tokenKey }: { tokenKey: PolygonTokenKey
     const uptimes = allUptimes.filter((u) => u.label === token.symbol);
     // Token stock is the token's own number; POL gas is wallet-level, so only the admin gets it.
     const fuel = fuelAll ? { tokens: fuelAll.tokens.filter((t) => ids.has(t.settingsId)), errors: isAdmin ? fuelAll.errors : [], gas: isAdmin ? fuelAll.gas : null } : null;
+    // Opening the page also refreshes today's point of the GEOD evolution chart (not cached, never blocks the page).
+    let geodHistory: GeodSnapshot[] | null = null;
+    if (tokenKey === "geod" && user?.id && tokenSettings.some((s) => s.chain === "solana")) {
+        await recordGeodSnapshot(user.id).catch((e) => console.error("GEOD snapshot failed", e));
+        geodHistory = await getGeodSnapshots(user.id).catch(() => []);
+    }
 
     return (
         <DashboardLayout>
@@ -116,6 +123,7 @@ export async function PolygonStatsPage({ tokenKey }: { tokenKey: PolygonTokenKey
                 currentPrices={currentPrices}
                 uptimes={uptimes}
                 fuel={fuel}
+                geodHistory={geodHistory}
             />
         </DashboardLayout>
     );
