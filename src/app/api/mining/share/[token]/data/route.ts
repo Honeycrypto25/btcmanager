@@ -15,5 +15,5 @@ export async function GET(req: NextRequest, ctx: { params: Promise<{ token: stri
     if (!verifyAccess(share, req.cookies.get(cookieName(share.id))?.value)) return NextResponse.json({ error: "locked" }, { status: 401, headers: HEADERS });
 
     const view = await getSplitView(share.userId, { live: req.nextUrl.searchParams.get("live") === "1" });
-    return NextResponse.json({ canEdit: false, live: view.live, asOf: view.asOf, addresses: view.addresses }, { headers: HEADERS });
+    return NextResponse.json({ canEdit: false, live: view.live, asOf: view.asOf, addresses: view.addresses, found: view.found }, { headers: HEADERS });
 }

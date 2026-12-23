@@ -88,8 +88,18 @@ function liveStats(pool: string, address: string): Promise<WorkerStat[]> {
     return stats;
 }
 
+/** A block one of the user's miners has found (saved by the hourly check). */
+export interface FoundBlock {
+    txid: string;
+    height: number | null;
+    rewardSats: number | null;
+    /** Milliseconds since 1970. */
+    blockTime: number | null;
+}
+
 export interface SplitView {
     addresses: AddressView[];
+    found: FoundBlock[];
     /** True when the numbers include the pools' current hashrate (otherwise only the hourly samples). */
     live: boolean;
     asOf: string;
@@ -168,7 +178,9 @@ export async function getSplitView(userId: string, opts: { live?: boolean } = {}
             periodStart: starts.get(address)?.toISOString() ?? null,
         });
     }
-    return { addresses: out.sort((a, b) => b.total - a.total), live, asOf: new Date(now).toISOString() };
+    const rows = await db.miningBlockFound.findMany({ where: { userId }, orderBy: { createdAt: "desc" }, select: { txid: true, height: true, rewardSats: true, blockTime: true } });
+    const found = rows.map((r) => ({ ...r, blockTime: r.blockTime?.getTime() ?? null }));
+    return { addresses: out.sort((a, b) => b.total - a.total), found, live, asOf: new Date(now).toISOString() };
 }
 
 /**

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties } from "re
 import { Card, Button } from "@/components/ui/core";
 import { EvolutionCard, FlowCard, WeeklyCard, type AddrHist } from "./MiningCharts";
 import LastBlocks from "./LastBlocks";
+import type { FoundBlock } from "@/lib/mining/split";
 
 interface Owner {
     person: string;
@@ -42,6 +43,7 @@ interface Payload {
     live: boolean;
     asOf: string;
     addresses: AddressView[];
+    found?: FoundBlock[];
 }
 
 const POOL_LABEL: Record<string, string> = { ck: "solo.ckpool", de: "desolo", fr: "frsolo", eu: "eusolo", st: "stratum.ckpool", pp: "public-pool", at: "AtlasPool" };
@@ -1161,7 +1163,7 @@ export default function MiningSplit({
                 </div>
             )}
 
-            {data.addresses.length > 0 && <LastBlocks addresses={data.addresses.map((x) => x.address)} />}
+            {data.addresses.length > 0 && <LastBlocks addresses={data.addresses.map((x) => x.address)} found={data.found ?? []} />}
         </section>
     );
 }

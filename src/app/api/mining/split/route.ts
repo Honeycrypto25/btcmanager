@@ -18,7 +18,7 @@ export async function GET(req: NextRequest) {
     if (!user?.id) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     const live = req.nextUrl.searchParams.get("live") === "1";
     const view = await getSplitView(user.id, { live });
-    return NextResponse.json({ canEdit: !!user.isAdmin, live: view.live, asOf: view.asOf, addresses: view.addresses });
+    return NextResponse.json({ canEdit: !!user.isAdmin, live: view.live, asOf: view.asOf, addresses: view.addresses, found: view.found });
 }
 
 /** POST: take the hourly sample now (admin only). Workers already sampled this hour are skipped, so it is safe to press often. */

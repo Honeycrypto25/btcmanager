@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import type { FoundBlock } from "@/lib/mining/split";
 
 interface Block {
     id: string;
@@ -24,7 +25,7 @@ const POOL_COLORS: Record<string, string> = { "Foundry USA": "#38bdf8", AntPool:
 const poolColor = (b: Block) => POOL_COLORS[b.extras?.pool?.name ?? ""] ?? "#94a3b8";
 
 /** The last 20 Bitcoin blocks: was any of them paid to one of the miners' reward addresses? Refreshes every minute while the tab is visible. */
-export default function LastBlocks({ addresses }: { addresses: string[] }) {
+export default function LastBlocks({ addresses, found }: { addresses: string[]; found: FoundBlock[] }) {
     const [blocks, setBlocks] = useState<Block[] | null>(null);
     const [now, setNow] = useState(0);
     const [error, setError] = useState(false);
@@ -125,6 +126,32 @@ export default function LastBlocks({ addresses }: { addresses: string[] }) {
                             </div>
                         )}
                     </>
+                )}
+
+                {found.length > 0 && (
+                    <div className="mt-5 border-t border-border pt-4">
+                        <h3 className="text-[13px] font-semibold text-muted">Our blocks</h3>
+                        <div className="mt-3 flex flex-wrap gap-3">
+                            {found.map((f) => (
+                                <a
+                                    key={f.txid}
+                                    href={`https://mempool.space/tx/${f.txid}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="rise block min-w-[180px] rounded-2xl border px-5 py-4 text-center transition hover:-translate-y-0.5"
+                                    style={{ borderColor: ORANGE, background: `${ORANGE}1f` }}
+                                >
+                                    <span className="block text-4xl leading-none">🏆</span>
+                                    <span className="mt-2 block font-mono text-base" style={{ color: ORANGE }}>
+                                        {f.height ? `#${f.height}` : "Block found"}
+                                    </span>
+                                    {f.rewardSats ? <span className="mt-1 block text-sm font-semibold text-foreground">{(f.rewardSats / 1e8).toFixed(4)} BTC</span> : null}
+                                    {f.blockTime ? <span className="mt-1 block text-xs text-muted">{new Date(f.blockTime).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}</span> : null}
+                                    <span className="mt-2 block text-xs text-primary underline">View on mempool ↗</span>
+                                </a>
+                            ))}
+                        </div>
+                    </div>
                 )}
             </div>
         </section>
