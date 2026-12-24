@@ -57,7 +57,7 @@ export async function syncAllBotOrders(trigger: OrdersSyncTrigger = "extern"): P
                 // there is nothing to report, so that case stays out of the log.
                 try {
                     const note = await convertGeodProfit(userId);
-                    if (!note.startsWith("profit neconvertit")) bots.push({ label: "GEOD cbBTC", checked: 0, filled: 0, cancelled: 0, note });
+                    if (!note.startsWith("profit neconvertit") && !note.startsWith("niciun profit")) bots.push({ label: "GEOD cbBTC", checked: 0, filled: 0, cancelled: 0, note });
                 } catch (e) {
                     bots.push({ label: "GEOD cbBTC", checked: 0, filled: 0, cancelled: 0, error: e instanceof Error ? e.message : String(e) });
                 }

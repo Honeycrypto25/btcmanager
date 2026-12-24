@@ -93,10 +93,16 @@ export async function convertGeodProfit(userId: string): Promise<string> {
     const waiting = await db.geodProfitDeposit.findMany({ where: { userId, status: "SWAPPED" }, orderBy: { createdAt: "asc" } });
     for (const d of waiting) await depositCbbtc(d.id);
 
-    // 2) new profit
+    // 2) new profit. Only WHOLE dollars are converted; the cents stay as profit waiting for the next conversion. The
+    //    waiting part is not stored anywhere: it is the profit of all lots minus what was already converted. (Lots are
+    //    claimed whole, so the cents of a claimed lot live in this difference.)
     const lots = await db.polygonTokenLot.findMany({ where: { userId, chain: "solana", status: { in: ["PENDING_BUYBACK_ORDER", "OPEN", "FILLED"] }, migratedAt: null, profitDepositId: null } });
-    const profit = Math.floor(lots.reduce((s, l) => s + Number(l.usdcProfit), 0) * 10 ** USDC_DECIMALS) / 10 ** USDC_DECIMALS;
-    if (profit < MIN_PROFIT_CONVERT_USD) return `profit neconvertit $${profit.toFixed(2)} (sub $${MIN_PROFIT_CONVERT_USD})`;
+    if (lots.length === 0) return "niciun profit nou de convertit";
+    const booked = await db.polygonTokenLot.findMany({ where: { userId, chain: "solana", migratedAt: null, OR: [{ status: { in: ["PENDING_BUYBACK_ORDER", "OPEN", "FILLED"] } }, { profitDepositId: { not: null } }] }, select: { usdcProfit: true } });
+    const converted = await db.geodProfitDeposit.findMany({ where: { userId, status: { in: ["SWAPPING", "SWAPPED", "DEPOSITED"] } }, select: { usdc: true } });
+    const waiting = Math.floor((booked.reduce((s, l) => s + Number(l.usdcProfit), 0) - converted.reduce((s, d) => s + Number(d.usdc), 0)) * 10 ** USDC_DECIMALS) / 10 ** USDC_DECIMALS;
+    const profit = Math.floor(waiting + 1e-9); // whole USDC
+    if (profit < MIN_PROFIT_CONVERT_USD) return `profit neconvertit $${waiting.toFixed(2)} (sub $${MIN_PROFIT_CONVERT_USD})`;
 
     const keypair = await loadGeodKeypair();
     const wallet = keypair.publicKey.toBase58();
@@ -105,7 +111,7 @@ export async function convertGeodProfit(userId: string): Promise<string> {
     const pending = await db.polygonTokenLot.findMany({ where: { userId, chain: "solana", status: "PENDING_BUYBACK_ORDER" } });
     const reserved = pending.reduce((s, l) => s + Number(l.usdcToBuyback), 0);
     const usdcBalance = await getUsdcBalance(wallet);
-    if (usdcBalance - reserved < profit) return `USDC liber insuficient ($${(usdcBalance - reserved).toFixed(2)}) pentru profitul de $${profit.toFixed(2)}`;
+    if (usdcBalance - reserved < profit) return `USDC liber insuficient ($${(usdcBalance - reserved).toFixed(2)}) pentru $${profit.toFixed(2)}`;
 
     const deposit = await db.geodProfitDeposit.create({ data: { userId, usdc: profit, status: "SWAPPING" } });
     const claimed = await db.polygonTokenLot.updateMany({ where: { id: { in: lots.map((l) => l.id) }, profitDepositId: null }, data: { profitDepositId: deposit.id } });
@@ -131,7 +137,7 @@ export async function convertGeodProfit(userId: string): Promise<string> {
         throw err;
     }
     await depositCbbtc(deposit.id);
-    return `convertit $${profit.toFixed(2)} în cbBTC`;
+    return `convertit $${profit.toFixed(2)} în cbBTC (rest $${(waiting - profit).toFixed(2)} rămâne pentru următoarea)`;
 }
 
 /** Owner of the lend position, read from Jupiter's public data — deposits are addressed to their position. */

@@ -21,7 +21,8 @@ export interface GeodInvestment {
 export async function getGeodInvestment(userId: string): Promise<GeodInvestment> {
     const [deposits, waiting] = await Promise.all([
         db.geodProfitDeposit.findMany({ where: { userId, status: { in: ["SWAPPED", "DEPOSITED"] } }, orderBy: { createdAt: "desc" } }),
-        db.polygonTokenLot.findMany({ where: { userId, chain: "solana", status: { in: ["PENDING_BUYBACK_ORDER", "OPEN", "FILLED"] }, migratedAt: null, profitDepositId: null }, select: { usdcProfit: true } }),
+        // all booked profit (claimed or not): what is still waiting = this minus what was already converted (only whole dollars are converted, the cents carry over)
+        db.polygonTokenLot.findMany({ where: { userId, chain: "solana", migratedAt: null, OR: [{ status: { in: ["PENDING_BUYBACK_ORDER", "OPEN", "FILLED"] } }, { profitDepositId: { not: null } }] }, select: { usdcProfit: true } }),
     ]);
     const lots = await db.polygonTokenLot.findMany({ where: { userId, profitDepositId: { in: deposits.map((d) => d.id) } }, select: { status: true, usdcProfit: true } });
     const filled = lots.filter((l) => l.status === "FILLED");
@@ -35,7 +36,7 @@ export async function getGeodInvestment(userId: string): Promise<GeodInvestment>
         cbbtcPriceNow,
         valueNow: cbbtcPriceNow === null ? null : cbbtc * cbbtcPriceNow,
         coverage: { cycles: lots.length, filled: filled.length, investedUsd: sum(lots), coveredUsd: sum(filled) },
-        waitingUsd: waiting.reduce((s, l) => s + Number(l.usdcProfit), 0),
+        waitingUsd: Math.max(0, waiting.reduce((s, l) => s + Number(l.usdcProfit), 0) - investedUsd),
         minConvertUsd: MIN_PROFIT_CONVERT_USD,
         deposits: deposits.map((d) => ({
             id: d.id,
