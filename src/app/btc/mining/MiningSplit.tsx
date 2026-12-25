@@ -155,7 +155,8 @@ function MinerDonut({ miners, ready }: { miners: { key: string; name: string; th
     const R = 74;
     const C = 2 * Math.PI * R;
     const total = miners.reduce((sum, m) => sum + m.ths, 0);
-    const rows = miners.map((m, i) => ({ ...m, pct: total > 0 ? (m.ths / total) * 100 : 0, color: MINER_PALETTE[i % MINER_PALETTE.length] }));
+    // miners that are off are left out; the colour is picked before that, so it does not change when another miner goes off
+    const rows = miners.map((m, i) => ({ ...m, pct: total > 0 ? (m.ths / total) * 100 : 0, color: MINER_PALETTE[i % MINER_PALETTE.length] })).filter((m) => m.ths >= 0.005);
     const drawn = rows.filter((r) => r.pct > 0);
     const gap = drawn.length > 1 ? 2.5 : 0;
     const top = rows.reduce<(typeof rows)[number] | null>((b, r) => (!b || r.pct > b.pct ? r : b), null);

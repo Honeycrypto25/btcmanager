@@ -1,6 +1,6 @@
 import "server-only";
 import { db } from "@/lib/db";
-import { fetchWorkerStats, type WorkerStat } from "./pool-stats";
+import { fetchWorkerStats, poolFamily, type WorkerStat } from "./pool-stats";
 import { computeShares, keyParts, liveExtra, periodWeight, splitSats, workerKey, type Owner, type ShareRow } from "./split-math";
 
 const HOUR_MS = 3600000;
@@ -29,12 +29,14 @@ export async function recordWork(): Promise<{ miners: number; samples: number; f
         db.miningMiner.findMany({ select: { userId: true, address: true, pool: true } }),
         db.miningWork.findMany({ where: { hour }, select: { userId: true, key: true } }),
     ]);
-    const done = new Set(have.map((h) => `${h.userId}|${keyParts(h.key).pool}:${keyParts(h.key).address}`));
+    // by pool family: a miner moved between two servers of one pool within the hour is the same work, so it is not sampled twice
+    const id = (userId: string, pool: string, address: string) => `${userId}|${poolFamily(pool)}:${address}`;
+    const done = new Set(have.map((h) => id(h.userId, keyParts(h.key).pool, keyParts(h.key).address)));
     let samples = 0;
     let failed = 0;
     let looked = 0;
     for (const m of miners) {
-        if (done.has(`${m.userId}|${m.pool}:${m.address}`)) continue;
+        if (done.has(id(m.userId, m.pool, m.address))) continue;
         looked++;
         try {
             const stats = await fetchWorkerStats(m.pool, m.address);
@@ -42,6 +44,7 @@ export async function recordWork(): Promise<{ miners: number; samples: number; f
             if (data.length > 0) {
                 const r = await db.miningWork.createMany({ data, skipDuplicates: true });
                 samples += r.count;
+                done.add(id(m.userId, m.pool, m.address));
             }
         } catch (err) {
             failed++;
@@ -130,7 +133,12 @@ export async function getSplitView(userId: string, opts: { live?: boolean } = {}
     for (const p of closed) if (p._max.endedAt) starts.set(p.address, p._max.endedAt);
     await applyPeriods(userId, starts, work, lastAt);
     const rate: Record<string, number> = {}; // TH/s: the newest sample of each worker (rows come newest first) ...
-    for (const r of recent) if (!(r.key in rate)) rate[r.key] = r.ghs / 1000;
+    // (a miner moved to another pool keeps its past work under the old key, but produces nothing there now)
+    const tracked = new Set(miners.map((m) => `${m.pool}:${m.address}`));
+    for (const r of recent) {
+        const p = keyParts(r.key);
+        if (!(r.key in rate) && tracked.has(`${p.pool}:${p.address}`)) rate[r.key] = r.ghs / 1000;
+    }
 
     let live = false;
     if (opts.live) {

@@ -32,6 +32,9 @@ export function parseHashrate(v: unknown): number | null {
     return Number.isFinite(n) ? n : null;
 }
 
+/** Servers of one pool share the stats of an address: every ckpool server is "ck", both Mineshop servers are "ms". */
+export const poolFamily = (pool: string) => (pool === "ms" || pool === "md" ? "ms" : pool === "at" || pool === "pp" ? pool : "ck");
+
 /** Stats URL of the pools that answer in ckpool's format: Mineshop (both servers, one account), else ckpool (every server, one account). */
 export const ckStatsUrl = (pool: string, addr: string) =>
     pool === "ms" || pool === "md" ? `https://solo.mineshop.eu/api/miner.php?wallet=${encodeURIComponent(addr)}` : `https://solo.ckpool.org/users/${encodeURIComponent(addr)}`;

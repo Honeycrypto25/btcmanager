@@ -347,7 +347,7 @@ $('delyes').onclick=()=>{const e=list[delAt];if(!e||e!==delFrom){closeDel();retu
 const chm=$('chm');let chFrom=null;
 function openChg(i){const e=list[i];if(!e)return;chFrom=e;
   const sel2=$('chp');sel2.innerHTML=$('p').innerHTML;
-  [...sel2.querySelectorAll('option')].forEach(o=>{if(o.value===e.pool||list.some(x=>x!==e&&x.addr===e.addr&&x.pool===o.value))o.remove()});
+  [...sel2.querySelectorAll('option')].forEach(o=>{if(o.value===e.pool||list.some(x=>x!==e&&x.addr===e.addr&&FAM(x.pool)===FAM(o.value)))o.remove()});
   [...sel2.querySelectorAll('optgroup')].forEach(g=>{if(!g.children.length)g.remove()});
   $('chd').innerHTML='Moves <b>'+esc(e.name||'this miner')+'</b> from '+esc(POOLS[e.pool].label)+' to another pool. Its hashrate history is kept and continues under the new pool. Change the pool in the miner as well (AxeOS, Pool): this only changes where this page reads the statistics.';
   chm.hidden=false;setTimeout(()=>sel2.focus(),30)}
@@ -355,7 +355,7 @@ function closeChg(){chm.hidden=true;chFrom=null}
 $('chno').onclick=closeChg;
 chm.addEventListener('click',ev=>{if(ev.target===chm)closeChg()});
 $('chyes').onclick=()=>{const e=chFrom,np=$('chp').value;if(!e||!np||!POOLS[np]||!list.includes(e)){closeChg();return}
-  if(list.some(x=>x!==e&&x.addr===e.addr&&x.pool===np)){closeChg();return}
+  if(list.some(x=>x!==e&&x.addr===e.addr&&FAM(x.pool)===FAM(np))){closeChg();return}
   const ok=e.pool+':'+e.addr,nk=np+':'+e.addr;
   if(hist[ok]){hist[nk]=(hist[nk]||[]).concat(hist[ok]).sort((a,b)=>a[0]-b[0]);delete hist[ok];PEND.forEach(p=>{if(p.k===ok)p.k=nk});saveH();rekey(ok,nk)}
   if(data[ok]){data[nk]=data[ok];delete data[ok]}
