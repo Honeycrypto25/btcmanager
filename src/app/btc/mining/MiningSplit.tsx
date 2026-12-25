@@ -307,7 +307,7 @@ function PersonCard({ r, color, moved, moveKey, miners, vals, ready, delay }: { 
                     </b>
                 </span>
                 <span className="font-mono">
-                    {miners} {miners === 1 ? "miner" : "miners"}
+                    {miners} {miners === 1 ? "miner" : "miners"} online
                 </span>
             </div>
             {un && <p className="mt-2 text-[11.5px] text-primary-strong">Set the owners of these miners below</p>}
@@ -869,6 +869,8 @@ export default function MiningSplit({
                 const people = [...a.rows].sort((x, y) => y.sharePct - x.sharePct);
                 const maxThs = Math.max(...a.workers.map((w) => w.ths), 0.0001);
                 const online = a.workers.filter((w) => w.ths > 0).length;
+                // a person's miners that produce something now (0.005 TH/s would read 0.00); the ones that are off keep only their past work
+                const onlineOf = (p: string) => a.workers.filter((w) => w.ths >= 0.005 && (p === "Unassigned" ? w.owners.length === 0 : w.owners.some((o) => o.person === p))).length;
                 return (
                     <div key={a.address} className="ms-rise overflow-hidden rounded-2xl border border-border bg-gradient-to-b from-surface-strong to-surface" style={vars({ "--d": `${ai * 0.08}s` })}>
                         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-white/[0.015] px-5 py-3.5">
@@ -908,7 +910,7 @@ export default function MiningSplit({
                                             total={a.total}
                                             ths={a.ths}
                                             color={col}
-                                            minersOf={(p) => a.workers.filter((w) => (p === "Unassigned" ? w.owners.length === 0 : w.owners.some((o) => o.person === p))).length}
+                                            minersOf={onlineOf}
                                         />
                                     </div>
                                 )}
@@ -941,7 +943,7 @@ export default function MiningSplit({
                                 ) : (
                                     <div className="grid grid-cols-[repeat(auto-fill,minmax(230px,1fr))] gap-3" data-testid="person-cards">
                                         {people.map((r, i) => (
-                                            <PersonCard key={r.person} r={r} color={col(r.person)} moved={moved(a.address, r.person)} moveKey={data.asOf} miners={a.workers.filter((w) => (r.person === "Unassigned" ? w.owners.length === 0 : w.owners.some((o) => o.person === r.person))).length} vals={hist[`${a.address}|${r.person}`] ?? []} ready={ready} delay={i * 0.07} />
+                                            <PersonCard key={r.person} r={r} color={col(r.person)} moved={moved(a.address, r.person)} moveKey={data.asOf} miners={onlineOf(r.person)} vals={hist[`${a.address}|${r.person}`] ?? []} ready={ready} delay={i * 0.07} />
                                         ))}
                                     </div>
                                 )}
