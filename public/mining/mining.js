@@ -193,7 +193,7 @@ function detail(){
   const k=sel,s2=data[k],all=hist[k]||[],P=POOLS[e.pool];
   if(box.dataset.k!==k){ // build the panel once per miner, so the period inputs keep what you typed while data refreshes
     box.dataset.k=k;
-    box.innerHTML='<div class="dh"><div><h2 id="dt"></h2><div class="addr" id="da"></div></div><button class="ghost" id="dx" type="button">Close</button></div><div class="rbar" id="drbar"></div><div id="dchart"></div><div class="dstats" id="dst"></div>';
+    box.innerHTML='<div class="dh"><div><h2 id="dt"></h2><div class="addr" id="da"></div></div><button class="ghost" id="dx" type="button">Close</button></div><div class="rbar" id="drbar"></div><div id="dchart"></div><div class="dstats" id="dst"></div><div id="dlat"></div>';
     mountRange($('drbar'),RS.det,()=>{saveR();detail()});
   }
   box.className='open';
@@ -203,6 +203,43 @@ function detail(){
   const d=s2&&s2.state==='ok'?s2.d:null;
   drawChart($('dchart'),a,{col:'var(--acc2)',label:'Hashrate history',empty:all.length<2?'Not enough points yet. Keep the page open (one point every 2 minutes).':'No data in this period. Pick another period.'});
   $('dst').innerHTML=`<div><span>Average</span><b>${esc(fmtHR(avg))}</b></div><div><span>Max</span><b>${esc(fmtHR(mx))}</b></div><div><span>Min</span><b>${esc(fmtHR(mn))}</b></div><div><span>Points</span><b>${a.length}</b></div>${d?`<div><span>Best share</span><b>${esc(fmtDiff(d.bestever))}</b></div><div><span>Workers</span><b>${esc(d.workers??'–')}</b></div>`:''}`;
+  latCompare();
+}
+// Latency of the pools the miners use, one line each on the same axes, for the period picked in the history panel.
+const LH={},LCOL=['#6aa9ff','#52c98a','#b58cff','#ff7a9c','#4fd1c5'];
+async function latPoints(P,days){const id=P.label+'|'+days,c=LH[id];if(c&&NOW()-c.at<600000)return c.a;
+  try{const r=await fetch(API+'/pools/history?host='+encodeURIComponent(P.label)+'&port=3333&days='+days,{cache:'no-store'});if(!r.ok)throw 0;
+    const a=(((await r.json()).points)||[]).map(p=>[p[0]*60000,p[1]]);LH[id]={at:NOW(),a};return a}catch(e){return c?c.a:null}}
+function latCompare(){
+  if(!API||!sel)return;
+  const k=sel,st=RS.det,r=RANGES[st.i][1],days=r>0?Math.min(30,Math.ceil(r/864e5)):30,me=list.find(x=>x.pool+':'+x.addr===k);if(!me)return;
+  const Ps=[...new Set(list.map(e=>POOLS[e.pool]))],cur=st.i;
+  Promise.all(Ps.map(P=>latPoints(P,days))).then(res=>{
+    const box=$('dlat');if(!box||sel!==k||st.i!==cur)return;
+    const sig=[k,cur,st.from,st.to,...Ps.map((P,i)=>P.label+(res[i]?res[i].length+'@'+(res[i].length?res[i][res[i].length-1][0]:0):'x'))].join('|');if(box.dataset.sig===sig)return;box.dataset.sig=sig;
+    drawLat(box,Ps.map((P,i)=>({host:P.label,me:P===POOLS[me.pool],col:LCOL[i%LCOL.length],err:!res[i],a:inRange(res[i]||[],st)})))});
+}
+function drawLat(box,S){
+  const head='<div class="lh"><b>Pool latency</b><small>Hourly checks from the dashboard\u2019s server, not from your home network. Kept for 30 days.</small></div>';
+  const leg='<div class="lleg">'+S.map(s=>{const o=s.a.filter(x=>x[1]!=null),f=s.a.length-o.length;
+    return `<div class="${s.me?'me':''}"><i style="background:${s.col}"></i><span>${esc(s.host)}${s.me?' (this miner)':''}</span><b>${o.length?'avg '+Math.round(o.reduce((q,x)=>q+x[1],0)/o.length)+' ms':s.err?'could not load':'no checks yet'}</b>${o.length?`<small>${Math.min(...o.map(x=>x[1]))}–${Math.max(...o.map(x=>x[1]))} ms${f?` · ${f} without answer`:''}</small>`:''}</div>`}).join('')+'</div>';
+  const all=S.flatMap(s=>s.a),okv=all.filter(x=>x[1]!=null);
+  const t0=Math.min(...all.map(x=>x[0])),t1=Math.max(...all.map(x=>x[0]));
+  if(!okv.length||t1===t0){box.innerHTML=head+leg+'<div class="ph">The chart appears after two hourly checks in this period.</div>';return}
+  const W=900,H=220,L=76,R=16,T=14,B=30,mx=Math.max(...okv.map(x=>x[1])),raw=Math.max(mx,4)/4,p=Math.pow(10,Math.floor(Math.log10(raw))),q=raw/p,step=Math.max(1,(q<=1?1:q<=2?2:q<=5?5:10)*p),top=Math.ceil(mx*1.05/step)*step,span=t1-t0;
+  const X=t=>L+(t-t0)/span*(W-L-R),Y=v=>T+(1-v/top)*(H-T-B);
+  let g='';for(let v=0;v<=top+1e-6;v+=step)g+=`<line x1="${L}" x2="${W-R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--grid)"/><text x="${L-8}" y="${(Y(v)+4).toFixed(1)}" text-anchor="end" font-size="12" fill="var(--mut)" font-family="var(--mono)">${v} ms</text>`;
+  for(let i=0;i<=4;i++){const t=t0+span*i/4;g+=`<text x="${X(t).toFixed(1)}" y="${H-8}" text-anchor="${i===0?'start':i===4?'end':'middle'}" font-size="12" fill="var(--mut)">${esc(fmtAxisT(t,span))}</text>`}
+  // the line is broken where a check got no answer or checks are missing for more than 3 hours
+  const lines=S.map(s=>{const segs=[];let c=[];s.a.forEach((x,i)=>{if(x[1]==null||(i&&x[0]-s.a[i-1][0]>108e5)){if(c.length)segs.push(c);c=[]}if(x[1]!=null)c.push(x)});if(c.length)segs.push(c);
+    return segs.map(sg=>sg.length<2?`<circle cx="${X(sg[0][0]).toFixed(1)}" cy="${Y(sg[0][1]).toFixed(1)}" r="3.5" fill="${s.col}"/>`:`<polyline points="${sg.map(x=>X(x[0]).toFixed(1)+','+Y(x[1]).toFixed(1)).join(' ')}" fill="none" stroke="${s.col}" stroke-width="${s.me?2.6:1.8}" stroke-linejoin="round" stroke-linecap="round"/>`).join('')}).join('');
+  box.innerHTML=head+leg+`<div class="lbox"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Latency of your pools over time">${g}${lines}<line class="xh" y1="${T}" y2="${H-B}" stroke="var(--mut)" stroke-dasharray="3 3" style="display:none"/><rect class="hit" x="${L}" y="${T}" width="${W-L-R}" height="${H-T-B}" fill="transparent"/></svg><div class="tip"></div></div>`;
+  const svg=box.querySelector('svg'),tip=box.querySelector('.tip'),xh=box.querySelector('.xh'),hit=box.querySelector('.hit'),near=(a,t)=>a.reduce((m,x)=>!m||Math.abs(x[0]-t)<Math.abs(m[0]-t)?x:m,null);
+  hit.addEventListener('pointermove',ev=>{const rc=svg.getBoundingClientRect(),t=t0+((ev.clientX-rc.left)/rc.width*W-L)/(W-L-R)*span,b=near(all,t);
+    xh.setAttribute('x1',X(b[0]));xh.setAttribute('x2',X(b[0]));xh.style.display='';
+    tip.innerHTML=esc(fmtTip(b[0],span))+S.map(s=>{const n=near(s.a,b[0]);return n&&Math.abs(n[0]-b[0])<54e5?`<br><span style="color:${s.col}">●</span> ${esc(s.host)}: ${n[1]==null?'no answer':n[1]+' ms'}`:''}).join('');
+    tip.style.display='block';const w=tip.offsetWidth;tip.style.left=Math.min(Math.max(X(b[0])/W*rc.width,w/2+4),rc.width-w/2-4)+'px';tip.style.top='4px';tip.style.transform='translate(-50%,0)'});
+  hit.addEventListener('pointerleave',()=>{xh.style.display='none';tip.style.display='none'});
 }
 function trendPct(k,cur,ms){const a=hist[k]||[];if(!a.length||!(cur>=0))return null;const c=NOW()-ms,tol=Math.max(ms*.2,6e5),w=a.filter(p=>Math.abs(p[0]-c)<=tol);if(!w.length)return null;const ref=w.reduce((q,p)=>q+p[1],0)/w.length;if(!(ref>0))return null;return (cur-ref)/ref*100}
 function chips(k,cur){
@@ -221,7 +258,7 @@ function tiles(){
   $('tiles').innerHTML=T('Online',on+'/'+ok.length,list.length+' addresses, '+wk+' workers')+T('Hashrate total',fmtHR(tot),pk?'highest recorded '+fmtHR(pk):'',1,'',chips('total',tot))+T('Best share',fmtDiff(best),'all time')+T('Chance of a block per day',o.one,'= '+o.p+' per day · estimate',0,CHANCE_TIP)+T('Avg. time to block',o.y,diffLive?'live difficulty':'approximate difficulty');
 }
 
-// Latency of the miner's pool server, from the hourly server checks: last value, 30-day median and the checks of the last 24 h.
+// Latency of the miner's pool server, from the hourly server checks: average of the last 24 h, last value and a small chart.
 function cardLat(P){
   if(!API)return '';
   const sp=SP[P.label+':3333'],tip='Round trip of a stratum request, measured once an hour from the dashboard\u2019s server, not from your home network.';
@@ -231,9 +268,9 @@ function cardLat(P){
   if(ok.length>1){
     const W=300,H=40,v=ok.map(x=>x[1]),mn=Math.min(...v),mx=Math.max(...v),rg=Math.max(mx-mn,4),t0=a[0][0],t1=a[a.length-1][0];
     const X=t=>3+(t-t0)/(t1-t0||1)*(W-6),Y=q=>H-6-(q-(mn+mx-rg)/2)/rg*(H-12),l=ok[ok.length-1];
-    ch=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Pool latency, last 24 hours: ${mn} to ${mx} ms"><polyline points="${ok.map(x=>X(x[0]).toFixed(1)+','+Y(x[1]).toFixed(1)).join(' ')}" fill="none" stroke="var(--good)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${a.map(x=>x[1]==null?`<circle cx="${X(x[0]).toFixed(1)}" cy="${H-4}" r="3" fill="var(--bad)"><title>${esc(fmtTime(x[0]))} · no answer</title></circle>`:`<circle cx="${X(x[0]).toFixed(1)}" cy="${Y(x[1]).toFixed(1)}" r="${x===l?3.5:2}" fill="var(--good)"><title>${esc(fmtTime(x[0]))} · ${x[1]} ms</title></circle>`).join('')}</svg><small>last 24 h: ${mn===mx?mn:mn+'–'+mx} ms${fails?` · <em>${fails} without answer</em>`:''}</small>`;
+    ch=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Pool latency, last 24 hours: ${mn} to ${mx} ms"><polyline points="${ok.map(x=>X(x[0]).toFixed(1)+','+Y(x[1]).toFixed(1)).join(' ')}" fill="none" stroke="var(--good)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${a.map(x=>x[1]==null?`<circle cx="${X(x[0]).toFixed(1)}" cy="${H-4}" r="3" fill="var(--bad)"><title>${esc(fmtTime(x[0]))} · no answer</title></circle>`:`<circle cx="${X(x[0]).toFixed(1)}" cy="${Y(x[1]).toFixed(1)}" r="${x===l?3.5:2}" fill="var(--good)"><title>${esc(fmtTime(x[0]))} · ${x[1]} ms</title></circle>`).join('')}</svg><small>${mn===mx?'steady at '+mn:'between '+mn+' and '+mx} ms${fails?` · <em>${fails} without answer</em>`:''}</small>`;
   }
-  return `<div class="clat" title="${tip}"><div><span>Pool latency</span><b>${sp.last==null?'no answer':sp.last+' ms'}</b>${sp.med!=null?`<i>30 d median ${Math.round(sp.med)} ms</i>`:''}</div>${ch}</div>`;
+  return `<div class="clat" title="${tip}"><div><span>Pool latency</span><b>${ok.length?Math.round(ok.reduce((q,x)=>q+x[1],0)/ok.length)+' ms':'–'}</b><span>24 h average</span><i>last check ${sp.last==null?'no answer':sp.last+' ms'}</i></div>${ch}</div>`;
 }
 function card(e,i){
   const P=POOLS[e.pool],k=e.pool+':'+e.addr,s=data[k]||{state:'loading'};
