@@ -80,11 +80,13 @@ function useNarrow(px: number): boolean {
     );
 }
 
-export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[]; color: (p: string) => string; poolLabel: (p: string) => string }) {
+export function FlowCard({ workers: all, color, poolLabel }: { workers: FlowWorker[]; color: (p: string) => string; poolLabel: (p: string) => string }) {
     const [hl, setHl] = useState<{ w?: number; p?: string } | null>(null);
     const [mode, setMode] = useState<"work" | "now">("now");
     const narrow = useNarrow(560);
     const uid = useId().replace(/:/g, "");
+    // "Hashrate now" leaves out the miners that are off (they would read 0.00 TH/s); their past work stays in "Work so far".
+    const workers = mode === "now" ? all.filter((w) => w.ths >= 0.005) : all;
     const val = (w: FlowWorker) => (mode === "work" ? w.work : w.ths);
 
     const links: { wi: number; person: string; v: number }[] = [];
@@ -147,7 +149,7 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
         }
     }
 
-    if (!workers.length) return null;
+    if (!all.length) return null;
     return (
         <Glass
             title="Where the work goes"
@@ -160,12 +162,16 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
                         { v: "work", label: "Work so far" },
                         { v: "now", label: "Hashrate now" },
                     ]}
-                    onChange={setMode}
+                    onChange={(m) => {
+                        setHl(null); // the highlight is by position, and the list changes with the mode
+                        setMode(m);
+                    }}
                 />
             }
             delay={0.1}
         >
-            <svg viewBox={`0 0 ${VW} ${H}`} className="block h-auto w-full overflow-visible text-foreground" role="img" aria-label="Flow of work from miners to people" onMouseLeave={() => setHl(null)}>
+            {!workers.length && <p className="py-8 text-center text-sm text-muted">No miner is producing hashrate right now.</p>}
+            {workers.length > 0 && <svg viewBox={`0 0 ${VW} ${H}`} className="block h-auto w-full overflow-visible text-foreground" role="img" aria-label="Flow of work from miners to people" onMouseLeave={() => setHl(null)}>
                 <defs>
                     {people.map((n, i) => (
                         <linearGradient key={n.p} id={`${uid}-${i}`} gradientUnits="userSpaceOnUse" x1={x0} y1="0" x2={x1} y2="0">
@@ -193,7 +199,7 @@ export function FlowCard({ workers, color, poolLabel }: { workers: FlowWorker[];
                         <text className="text-muted" x={x1 + 22} y={r.y + r.h / 2 + 12} fontSize={fs2} fill="currentColor">{((r.v / total) * 100).toFixed(1)}%{narrow ? "" : ` of the ${mode === "work" ? "work" : "hashrate"}`}</text>
                     </g>
                 ))}
-            </svg>
+            </svg>}
         </Glass>
     );
 }
