@@ -5,12 +5,17 @@ const _ints=[];const _offs=[];const setInterval=function(f,t){const i=window.set
 const KEY='mineri-solo-v1',HK='mineri-solo-hist-v1';
 // All ckpool solo servers feed one pool: stats for an address live at solo.ckpool.org/users/ADDR whichever server the miner uses.
 function CK(h){return {label:h,ck:1,api:a=>'https://solo.ckpool.org/users/'+a,api2:a=>'https://raw.stats.ckpool.org/users/'+a,page:a=>'https://solo.ckpool.org/users/'+a}}
+function MS(h){return {label:h,ms:1,api:a=>'https://solo.mineshop.eu/api/miner.php?wallet='+a,page:a=>'https://solo.mineshop.eu/miner/?wallet='+a}}
 const POOLS={
   ck:CK('solo.ckpool.org'),de:CK('desolo.ckpool.org'),fr:CK('frsolo.ckpool.org'),eu:CK('eusolo.ckpool.org'),st:CK('stratum.ckpool.org'),
   pp:{label:'public-pool.io',api:a=>'https://public-pool.io:40557/api/client/'+a,page:a=>'https://web.public-pool.io/#/app/'+a},
   // AtlasPool: the API its own dashboard uses (not documented by the pool, so it may change).
-  at:{label:'solo.atlaspool.io',at:1,api:a=>'https://w9hv08n3kh.execute-api.us-east-1.amazonaws.com/prod/api/v2/dashboard/'+a,page:a=>'https://atlaspool.io/dashboard.html?wallet='+a}
+  at:{label:'solo.atlaspool.io',at:1,api:a=>'https://w9hv08n3kh.execute-api.us-east-1.amazonaws.com/prod/api/v2/dashboard/'+a,page:a=>'https://atlaspool.io/dashboard.html?wallet='+a},
+  // Mineshop: both servers belong to one pool with one stats page per address, in the same JSON format as ckpool.
+  ms:MS('solo.mineshop.eu'),md:MS('stratum-de.solo.mineshop.eu')
 };
+// Servers of the same pool share the stats of an address, so an address is tracked once per family.
+const FAM=p=>POOLS[p].ck?'ck':POOLS[p].ms?'ms':p;
 const $=id=>root.querySelector('#'+id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let list=[],data={},hist={},netDiff=null,diffLive=false,sel=null,found={};
@@ -63,7 +68,7 @@ const CHANCE_TIP='The chance that a block found by your miners is yours on any g
 async function getDiff(){try{const r=await fetch(API?API+'/proxy?t=diff':'https://blockchain.info/q/getdifficulty',{cache:'no-store'});if(r.ok){const v=parseFloat(await r.text());if(v>0){netDiff=v;diffLive=true}}}catch(e){}}
 
 function norm(pool,j){
-  if(POOLS[pool]&&POOLS[pool].ck){
+  if(POOLS[pool]&&(POOLS[pool].ck||POOLS[pool].ms)){
     const w=(j.worker||[]).map(x=>({name:(x.workername||'').split('.').slice(1).join('.')||x.workername,hr:parseHR(x.hashrate5m??x.hashrate1m),last:x.lastshare?x.lastshare*1000:null}));
     return {hr:parseHR(j.hashrate5m??j.hashrate1m),hr1d:parseHR(j.hashrate1d),workers:j.workers??w.length,best:j.bestshare,bestever:j.bestever,last:j.lastshare?j.lastshare*1000:null,w};
   }
@@ -82,7 +87,7 @@ async function fetchOne(e){
   try{
     const ctl=new AbortController();const t=setTimeout(()=>ctl.abort(),15000);
     let r;
-    if(API){r=await fetch(API+'/proxy?t=stats&pool='+(POOLS[e.pool].ck?'ck':POOLS[e.pool].at?'at':'pp')+'&addr='+encodeURIComponent(e.addr),{signal:ctl.signal,cache:'no-store'})}
+    if(API){r=await fetch(API+'/proxy?t=stats&pool='+FAM(e.pool)+'&addr='+encodeURIComponent(e.addr),{signal:ctl.signal,cache:'no-store'})}
     else{try{r=await fetch(POOLS[e.pool].api(e.addr),{signal:ctl.signal,cache:'no-store'})}catch(x){if(!POOLS[e.pool].api2)throw x;r=await fetch(POOLS[e.pool].api2(e.addr),{signal:ctl.signal,cache:'no-store'})}}clearTimeout(t);
     if(!r.ok){data[k]={state:r.status===404?'none':'err',why:'Pool replied '+r.status};}
     else{const d=norm(e.pool,await r.json());
@@ -228,7 +233,7 @@ function card(e,i){
       <div><span>Best share (all time)</span><b>${esc(fmtDiff(d.bestever))}</b></div>
       <div><span>Last share</span><b>${esc(ago(d.last))}</b></div>
       ${d.hr1d!=null?`<div><span>Hashrate (24 h)</span><b>${esc(fmtHR(d.hr1d))}</b></div>`:''}
-      ${POOLS[e.pool].ck&&d.best?`<div><span>Best share, current round</span><b>${esc(fmtDiff(d.best))}</b></div>`:''}
+      ${(POOLS[e.pool].ck||POOLS[e.pool].ms)&&d.best?`<div><span>Best share, current round</span><b>${esc(fmtDiff(d.best))}</b></div>`:''}
       <div title="${esc(CHANCE_TIP)}"><span>Chance of a block per day</span><b>${esc(o.one)}</b></div>
       <div><span>Avg. time / block</span><b>${esc(o.y)}</b></div>
     </div>${chips(k,d.hr)}<div class="spark">${spark(hist[k])}</div>`+(d.w.length?'<div class="workers">'+d.w.map(w=>`<div><span>${esc(w.name||'worker')}</span><span class="mono">${esc(fmtHR(w.hr))} · ${esc(ago(w.last))}</span></div>`).join('')+'</div>':'');
@@ -266,7 +271,7 @@ $('f').addEventListener('submit',ev=>{
   if(/\s/.test(a)){$('msg').textContent='That does not look like an address. Never enter a seed phrase here.';return}
   if(!ADDR.test(a)){$('msg').textContent='The address looks invalid. It must start with bc1, 1 or 3.';return}
   if(list.some(e=>e.addr===a&&e.pool===p)){$('msg').textContent='This address is already added for this pool.';return}
-  const ex=POOLS[p].ck&&list.find(e=>e.addr===a&&POOLS[e.pool]&&POOLS[e.pool].ck);
+  const ex=(POOLS[p].ck||POOLS[p].ms)&&list.find(e=>e.addr===a&&POOLS[e.pool]&&FAM(e.pool)===FAM(p));
   if(ex){const ok=ex.pool+':'+a,nk=p+':'+a;if(hist[ok]){hist[nk]=hist[ok];delete hist[ok];saveH();rekey(ok,nk)}if(data[ok]){data[nk]=data[ok];delete data[ok]}if(sel===ok)sel=nk;ex.pool=p;if(n)ex.name=n;save();flash('Server changed to '+POOLS[p].label+'. History kept.');$('a').value='';$('n').value='';closeAdd();render();fetchOne(ex);return}
   list.push({addr:a,pool:p,name:n});save();$('msg').textContent='';$('a').value='';$('n').value='';closeAdd();
   render();fetchOne(list[list.length-1]);
@@ -323,6 +328,8 @@ const BASE=[
  {id:'sg',host:'sgsolo.ckpool.org',port:3333,note:'ckpool solo, Singapore.',url:'https://sgsolo.ckpool.org/'},
  {id:'au',host:'ausolo.ckpool.org',port:3333,note:'ckpool solo, Australia.',url:'https://ausolo.ckpool.org/'},
  {id:'at',host:'solo.atlaspool.io',port:3333,note:'AtlasPool solo. TLS option: port 4333.',url:'https://atlaspool.io/'},
+ {id:'ms',host:'solo.mineshop.eu',port:3333,note:'Mineshop solo, 0% fee. Port 3335 is only for rented hashrate.',url:'https://solo.mineshop.eu/'},
+ {id:'md',host:'stratum-de.solo.mineshop.eu',port:3333,note:'Mineshop solo, Germany, 0% fee. Same pool and stats as solo.mineshop.eu.',url:'https://stratum-de.solo.mineshop.eu/'},
  {id:'br',host:'solo.stratum.braiins.com',port:3333,note:'Braiins Solo (alternate ports 443 and 25). Not monitored by this dashboard.',url:'https://braiins.com/'},
  {id:'sp',host:'btc.solopool.org',port:8005,note:'SoloPool.com. Unverified: did not answer a third-party probe. Not monitored here.',url:'https://btc.solopool.org/'},
  {id:'p2',host:'public-pool.io',port:21496,note:'public-pool.io alternate port, listed by a third-party probe. Same pool as the port 3333 entry.',url:'https://public-pool.io:40557/api/info'},
@@ -333,11 +340,11 @@ const BASE=[
  {id:'s1',host:'eu1.solopool.org',port:8005,note:'SoloPool.org EU. From your list, host unverified; a directory lists a 1% fee. Not monitored here.',url:'https://solopool.org/'},
  {id:'dm',host:'mining.dmnd.work',port:1000,note:'DMND. Unverified; normally used through a Stratum V2 proxy. Not monitored here.',url:'https://dmnd.work/'}
 ];
-const ORDER={uk:['fr','de','eu','pp','st','sc','at','br','ue','uw','sg','au','p2','kn','zs','s1','vb','lm','sp','dm'],ro:['de','eu','fr','pp','st','sc','at','br','ue','uw','sg','au','p2','kn','zs','s1','vb','lm','sp','dm']};
+const ORDER={uk:['fr','de','eu','pp','st','sc','at','md','ms','br','ue','uw','sg','au','p2','kn','zs','s1','vb','lm','sp','dm'],ro:['de','eu','fr','pp','st','sc','at','md','ms','br','ue','uw','sg','au','p2','kn','zs','s1','vb','lm','sp','dm']};
 const LOCSUB={uk:'For a miner in the UK: France and Germany are the nearest ckpool servers, Paris slightly closer than Frankfurt.',ro:'For a miner in Romania: Germany is the nearest ckpool server, then France.'};
 let loc='uk',lat={},custom=[],PH={},auto=false,timer=null;
 try{loc=localStorage.getItem('mineri-solo-loc')||'uk'}catch(e){}
-try{custom=JSON.parse(localStorage.getItem('mineri-solo-custom-v1')||'[]')}catch(e){}
+try{custom=JSON.parse(localStorage.getItem('mineri-solo-custom-v1')||'[]').filter(c=>!BASE.some(b=>b.host===c.host&&b.port===c.port))}catch(e){}
 try{PH=JSON.parse(localStorage.getItem('mineri-solo-ping-v1')||'{}')}catch(e){}
 try{auto=localStorage.getItem('mineri-solo-auto')==='1'}catch(e){}
 const ALL=()=>BASE.concat(custom);

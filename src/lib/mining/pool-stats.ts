@@ -32,6 +32,10 @@ export function parseHashrate(v: unknown): number | null {
     return Number.isFinite(n) ? n : null;
 }
 
+/** Stats URL of the pools that answer in ckpool's format: Mineshop (both servers, one account), else ckpool (every server, one account). */
+export const ckStatsUrl = (pool: string, addr: string) =>
+    pool === "ms" || pool === "md" ? `https://solo.mineshop.eu/api/miner.php?wallet=${encodeURIComponent(addr)}` : `https://solo.ckpool.org/users/${encodeURIComponent(addr)}`;
+
 /** "bc1q….602" -> "602"; a worker with no name after the address stays as it is. */
 const workerName = (full: unknown) => {
     const s = String(full ?? "");
@@ -55,8 +59,7 @@ export async function fetchWorkerStats(pool: string, addr: string): Promise<Work
         const j = (await getJson(`https://public-pool.io:40557/api/client/${a}`)) as { workers?: { name?: string; hashRate?: number | string }[] };
         return (j.workers ?? []).map((w) => ({ name: String(w.name ?? ""), ghs1h: (Number(w.hashRate) || 0) / 1e9, ghsNow: (Number(w.hashRate) || 0) / 1e9 }));
     }
-    // every ckpool server (solo, desolo, frsolo, eusolo, stratum) shows the same account
-    const j = (await getJson(`https://solo.ckpool.org/users/${a}`)) as { worker?: { workername?: string; hashrate1hr?: unknown; hashrate5m?: unknown; hashrate1m?: unknown }[] };
+    const j = (await getJson(ckStatsUrl(pool, addr))) as { worker?: { workername?: string; hashrate1hr?: unknown; hashrate5m?: unknown; hashrate1m?: unknown }[] };
     return (j.worker ?? []).map((w) => ({
         name: workerName(w.workername),
         ghs1h: (parseHashrate(w.hashrate1hr ?? w.hashrate5m) ?? 0) / 1e9,

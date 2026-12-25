@@ -14,6 +14,8 @@ export const PING_POOLS: { host: string; port: number }[] = [
     { host: "sgsolo.ckpool.org", port: 3333 },
     { host: "ausolo.ckpool.org", port: 3333 },
     { host: "solo.atlaspool.io", port: 3333 },
+    { host: "solo.mineshop.eu", port: 3333 },
+    { host: "stratum-de.solo.mineshop.eu", port: 3333 },
     { host: "solo.stratum.braiins.com", port: 3333 },
     { host: "btc.solopool.org", port: 8005 },
     { host: "public-pool.io", port: 21496 },

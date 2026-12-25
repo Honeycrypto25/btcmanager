@@ -45,13 +45,15 @@ export async function GET(req: NextRequest) {
     if (kind === "stats") {
         const pool = params.get("pool");
         const addr = (params.get("addr") ?? "").trim();
-        if ((pool !== "ck" && pool !== "pp" && pool !== "at") || !ADDR.test(addr)) return NextResponse.json({ error: "Bad request" }, { status: 400 });
+        if ((pool !== "ck" && pool !== "pp" && pool !== "at" && pool !== "ms") || !ADDR.test(addr)) return NextResponse.json({ error: "Bad request" }, { status: 400 });
         const url =
             pool === "ck"
                 ? `https://solo.ckpool.org/users/${addr}`
                 : pool === "at"
                   ? `https://w9hv08n3kh.execute-api.us-east-1.amazonaws.com/prod/api/v2/dashboard/${addr}` // the API AtlasPool's own dashboard uses
-                  : `https://public-pool.io:40557/api/client/${addr}`;
+                  : pool === "ms"
+                    ? `https://solo.mineshop.eu/api/miner.php?wallet=${addr}` // the API behind Mineshop's own miner page, same format as ckpool
+                    : `https://public-pool.io:40557/api/client/${addr}`;
         const r = await upstream(url);
         if (!r) return NextResponse.json({ error: "pool unreachable" }, { status: 502 });
         if (r.status === 404) return NextResponse.json({ error: "no data for this address" }, { status: 404 });

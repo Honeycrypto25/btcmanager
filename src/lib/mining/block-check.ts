@@ -1,6 +1,7 @@
 import "server-only";
 import { Resend } from "resend";
 import { db } from "@/lib/db";
+import { ckStatsUrl } from "@/lib/mining/pool-stats";
 import { freezeSplit } from "@/lib/mining/split";
 
 /**
@@ -59,7 +60,7 @@ async function workers(pool: string, addr: string): Promise<Worker[]> {
             const j = (await getJson(`https://public-pool.io:40557/api/client/${encodeURIComponent(addr)}`)) as { workers?: { name?: string; bestDifficulty?: number | string }[] };
             return (j.workers ?? []).map((w) => ({ name: String(w.name ?? ""), best: Number(w.bestDifficulty) || 0 }));
         }
-        const j = (await getJson(`https://solo.ckpool.org/users/${encodeURIComponent(addr)}`)) as { worker?: { workername?: string; bestever?: number | string; bestshare?: number | string }[] };
+        const j = (await getJson(ckStatsUrl(pool, addr))) as { worker?: { workername?: string; bestever?: number | string; bestshare?: number | string }[] };
         return (j.worker ?? []).map((w) => ({ name: String(w.workername ?? "").split(".").slice(1).join(".") || String(w.workername ?? ""), best: Number(w.bestever ?? w.bestshare) || 0 }));
     } catch {
         return [];
@@ -84,7 +85,7 @@ async function sendBlockEmail(b: { id: string; userId: string; address: string; 
     if (!apiKey || !to) return false;
     const rows = await db.miningMiner.findMany({ where: { userId: b.userId, address: b.address }, orderBy: { sortOrder: "asc" } });
     const names = [...new Set(rows.map((r) => r.name.trim() || "Miner fără nume"))];
-    const poolHost: Record<string, string> = { ck: "solo.ckpool.org", de: "desolo.ckpool.org", fr: "frsolo.ckpool.org", eu: "eusolo.ckpool.org", st: "stratum.ckpool.org", pp: "public-pool.io", at: "solo.atlaspool.io" };
+    const poolHost: Record<string, string> = { ck: "solo.ckpool.org", de: "desolo.ckpool.org", fr: "frsolo.ckpool.org", eu: "eusolo.ckpool.org", st: "stratum.ckpool.org", pp: "public-pool.io", at: "solo.atlaspool.io", ms: "solo.mineshop.eu", md: "stratum-de.solo.mineshop.eu" };
     let ws: Awaited<ReturnType<typeof workers>> = [];
     try {
         ws = (await workers(rows[0]?.pool ?? "ck", b.address)).sort((x, y) => y.best - x.best);

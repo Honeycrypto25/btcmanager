@@ -46,7 +46,7 @@ interface Payload {
     found?: FoundBlock[];
 }
 
-const POOL_LABEL: Record<string, string> = { ck: "solo.ckpool", de: "desolo", fr: "frsolo", eu: "eusolo", st: "stratum.ckpool", pp: "public-pool", at: "AtlasPool" };
+const POOL_LABEL: Record<string, string> = { ck: "solo.ckpool", de: "desolo", fr: "frsolo", eu: "eusolo", st: "stratum.ckpool", pp: "public-pool", at: "AtlasPool", ms: "Mineshop", md: "Mineshop DE" };
 const short = (a: string) => (a.length > 16 ? `${a.slice(0, 8)}…${a.slice(-6)}` : a);
 const fmtWork = (v: number) => (v >= 100 ? v.toFixed(0) : v.toFixed(2));
 const fmtTh = (v: number) => (v > 0 ? v.toFixed(2) : "–");
