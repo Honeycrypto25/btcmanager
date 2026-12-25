@@ -51,6 +51,13 @@
 .mining .stats span{display:block;font-size:12px;color:var(--mut)}
 .mining .stats b{font-size:15px;font-weight:600}
 .mining .spark svg{width:100%;height:56px;display:block}
+.mining .clat{border-top:1px solid var(--line);padding-top:10px;font-size:12px;color:var(--mut)}
+.mining .clat>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px}
+.mining .clat b{font:600 15px var(--mono);color:var(--ink)}
+.mining .clat i{font-style:normal;margin-left:auto}
+.mining .clat svg{width:100%;height:40px;display:block;margin:6px 0 2px;overflow:visible}
+.mining .clat small{font-size:12px}
+.mining .clat em{font-style:normal;color:var(--bad)}
 .mining .workers{font-size:13px;border-top:1px solid var(--line);padding-top:10px;display:grid;gap:4px}
 .mining .workers div{display:flex;justify-content:space-between;gap:8px}
 .mining .workers .mono{font-size:12px;color:var(--mut)}

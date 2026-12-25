@@ -221,6 +221,20 @@ function tiles(){
   $('tiles').innerHTML=T('Online',on+'/'+ok.length,list.length+' addresses, '+wk+' workers')+T('Hashrate total',fmtHR(tot),pk?'highest recorded '+fmtHR(pk):'',1,'',chips('total',tot))+T('Best share',fmtDiff(best),'all time')+T('Chance of a block per day',o.one,'= '+o.p+' per day · estimate',0,CHANCE_TIP)+T('Avg. time to block',o.y,diffLive?'live difficulty':'approximate difficulty');
 }
 
+// Latency of the miner's pool server, from the hourly server checks: last value, 30-day median and the checks of the last 24 h.
+function cardLat(P){
+  if(!API)return '';
+  const sp=SP[P.label+':3333'],tip='Round trip of a stratum request, measured once an hour from the dashboard\u2019s server, not from your home network.';
+  if(!sp)return `<div class="clat" title="${tip}"><div><span>Pool latency</span><b>–</b></div><small>No checks yet. The first one comes with the next hourly test.</small></div>`;
+  const a=sp.day||[],ok=a.filter(x=>x[1]!=null),fails=a.length-ok.length;
+  let ch='<small>The chart appears after two checks.</small>';
+  if(ok.length>1){
+    const W=300,H=40,v=ok.map(x=>x[1]),mn=Math.min(...v),mx=Math.max(...v),rg=Math.max(mx-mn,4),t0=a[0][0],t1=a[a.length-1][0];
+    const X=t=>3+(t-t0)/(t1-t0||1)*(W-6),Y=q=>H-6-(q-(mn+mx-rg)/2)/rg*(H-12),l=ok[ok.length-1];
+    ch=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Pool latency, last 24 hours: ${mn} to ${mx} ms"><polyline points="${ok.map(x=>X(x[0]).toFixed(1)+','+Y(x[1]).toFixed(1)).join(' ')}" fill="none" stroke="var(--good)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>${a.map(x=>x[1]==null?`<circle cx="${X(x[0]).toFixed(1)}" cy="${H-4}" r="3" fill="var(--bad)"><title>${esc(fmtTime(x[0]))} · no answer</title></circle>`:`<circle cx="${X(x[0]).toFixed(1)}" cy="${Y(x[1]).toFixed(1)}" r="${x===l?3.5:2}" fill="var(--good)"><title>${esc(fmtTime(x[0]))} · ${x[1]} ms</title></circle>`).join('')}</svg><small>last 24 h: ${mn===mx?mn:mn+'–'+mx} ms${fails?` · <em>${fails} without answer</em>`:''}</small>`;
+  }
+  return `<div class="clat" title="${tip}"><div><span>Pool latency</span><b>${sp.last==null?'no answer':sp.last+' ms'}</b>${sp.med!=null?`<i>30 d median ${Math.round(sp.med)} ms</i>`:''}</div>${ch}</div>`;
+}
 function card(e,i){
   const P=POOLS[e.pool],k=e.pool+':'+e.addr,s=data[k]||{state:'loading'};
   let pill='<span class="pill unk">loading</span>',body='';
@@ -236,7 +250,7 @@ function card(e,i){
       ${(POOLS[e.pool].ck||POOLS[e.pool].ms)&&d.best?`<div><span>Best share, current round</span><b>${esc(fmtDiff(d.best))}</b></div>`:''}
       <div title="${esc(CHANCE_TIP)}"><span>Chance of a block per day</span><b>${esc(o.one)}</b></div>
       <div><span>Avg. time / block</span><b>${esc(o.y)}</b></div>
-    </div>${chips(k,d.hr)}<div class="spark">${spark(hist[k])}</div>`+(d.w.length?'<div class="workers">'+d.w.map(w=>`<div><span>${esc(w.name||'worker')}</span><span class="mono">${esc(fmtHR(w.hr))} · ${esc(ago(w.last))}</span></div>`).join('')+'</div>':'');
+    </div>${chips(k,d.hr)}<div class="spark">${spark(hist[k])}</div>${cardLat(P)}`+(d.w.length?'<div class="workers">'+d.w.map(w=>`<div><span>${esc(w.name||'worker')}</span><span class="mono">${esc(fmtHR(w.hr))} · ${esc(ago(w.last))}</span></div>`).join('')+'</div>':'');
   }else if(s.state==='blocked'){
     pill='<span class="pill unk">link only</span>';
     body='<div class="note">Live data cannot be read here. Open the pool page for hashrate, workers and best share.</div>';
@@ -427,7 +441,7 @@ function renderRank(){
 }
 async function loadPools(){
   if(!API)return;
-  try{const r=await fetch(API+'/pools',{cache:'no-store'});if(!r.ok)return;const j=await r.json();SP={};(j.pools||[]).forEach(p=>{SP[p.host+':'+p.port]=p});SPM={lastAt:j.lastAt,region:j.region};renderPools()}catch(e){}
+  try{const r=await fetch(API+'/pools',{cache:'no-store'});if(!r.ok)return;const j=await r.json();SP={};(j.pools||[]).forEach(p=>{SP[p.host+':'+p.port]=p});SPM={lastAt:j.lastAt,region:j.region};renderPools();render()}catch(e){}
 }
 function renderPools(){
   renderRank();

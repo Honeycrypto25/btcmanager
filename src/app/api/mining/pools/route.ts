@@ -21,7 +21,7 @@ async function currentUser(): Promise<SessionUser | null> {
 
 /**
  * GET: latency of every pool over the last 30 days (stratum round trip: mining.subscribe and its reply, measured hourly by
- * the Solana cron), ranked by median. { pools: [{ host, port, n, ok, med, avg, best, med7, medPrev, last, lastAt, rank, daily }], lastAt, region }
+ * the Solana cron), ranked by median. { pools: [{ host, port, n, ok, med, avg, best, med7, medPrev, last, lastAt, rank, daily, day }], lastAt, region }
  */
 export async function GET() {
     const user = await currentUser();
@@ -53,6 +53,18 @@ export async function GET() {
         WHERE "via" = 'stratum'
         ORDER BY "host", "port", "t" DESC`;
 
+    // every check of the last 24 hours, for the small latency chart on the miner cards
+    const day = await db.miningPoolPing.findMany({
+        where: { via: "stratum", t: { gte: new Date(Date.now() - 86400000) } },
+        orderBy: { t: "asc" },
+        select: { host: true, port: true, t: true, ms: true },
+    });
+
+    const checks = new Map<string, [number, number | null][]>();
+    for (const r of day) {
+        const k = `${r.host}:${r.port}`;
+        (checks.get(k) ?? checks.set(k, []).get(k)!).push([r.t.getTime(), r.ms]);
+    }
     const dayMap = new Map<string, [number, number][]>();
     for (const r of daily) {
         const k = `${r.host}:${r.port}`;
@@ -79,6 +91,7 @@ export async function GET() {
             eligible,
             rank: null as number | null,
             daily: dayMap.get(k) ?? [],
+            day: checks.get(k) ?? [],
         };
     });
     pools
