@@ -366,7 +366,7 @@ function TokenCard({
                     <p className="text-xs text-faint uppercase tracking-wider mb-1">Ultima rulare</p>
                     <p className="text-xs text-muted">
                         {settings.lastRunAt ? new Date(settings.lastRunAt).toLocaleString("ro-RO") : "niciodată"}
-                        {settings.lastRunStatus === "error" && <span className="block text-red-300">{settings.lastRunError}</span>}
+                        {settings.lastRunStatus === "error" && <span className="block break-all text-red-300">{settings.lastRunError}</span>}
                     </p>
                 </div>
             </div>

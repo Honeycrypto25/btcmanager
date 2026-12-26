@@ -172,6 +172,23 @@ async function depositCbbtc(depositId: string): Promise<void> {
     }
 }
 
+/** Jupiter's "price moved past the slippage limit" (6001 / 0x1771). The swap did not happen, so it is safe to try again. */
+const isSlippageError = (e: unknown) => /"Custom":"?6001\b|custom program error: 0x1771\b/.test(e instanceof Error ? e.message : String(e));
+const SELL_ATTEMPTS = 3;
+
+/** Sells GEOD for USDC within the bot's slippage limit, with a fresh quote for each attempt. */
+async function sellGeod(tokens: number, slippageBps: number, keypair: Parameters<typeof executeSwap>[1]) {
+    for (let attempt = 1; ; attempt++) {
+        const quote = await getSwapQuote({ inputMint: GEOD_MINT, outputMint: USDC_MINT, amount: units(tokens, GEOD_SOL_DECIMALS), slippageBps });
+        try {
+            const { signature } = await executeSwap(quote, keypair, { fixedSlippage: true });
+            return { quote, signature };
+        } catch (err) {
+            if (attempt >= SELL_ATTEMPTS || !isSlippageError(err)) throw err;
+        }
+    }
+}
+
 /** Sells one cycle's worth of GEOD and records the lot; the buy-back order is placed right after. */
 async function sellCycle(settings: PolygonTokenSettings, force: boolean): Promise<{ action: "sold" | "skipped"; reason?: string; lotId?: string }> {
     const dueAt = settings.lastRunAt ? new Date(settings.lastRunAt.getTime() + settings.intervalHours * 3_600_000) : null;
@@ -196,8 +213,7 @@ async function sellCycle(settings: PolygonTokenSettings, force: boolean): Promis
     let quote, signature: string, usdcBefore: number;
     try {
         usdcBefore = await getUsdcBalance(wallet);
-        quote = await getSwapQuote({ inputMint: GEOD_MINT, outputMint: USDC_MINT, amount: units(tokens, GEOD_SOL_DECIMALS), slippageBps: settings.slippageBps });
-        ({ signature } = await executeSwap(quote, keypair));
+        ({ quote, signature } = await sellGeod(tokens, settings.slippageBps, keypair));
     } catch (err) {
         if (!force) await db.polygonTokenSettings.update({ where: { id: settings.id }, data: { lastRunAt: settings.lastRunAt } });
         throw err;
