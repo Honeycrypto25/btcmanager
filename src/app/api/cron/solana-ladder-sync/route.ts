@@ -9,6 +9,7 @@ import { db } from "@/lib/db";
 import { ladderPace } from "@/lib/solana/ladder-pace";
 import { checkBlocksFound } from "@/lib/mining/block-check";
 import { recordWork } from "@/lib/mining/split";
+import { recordLatency } from "@/lib/mining/latency-store";
 
 /**
  * Light sync for the Solana ladder: settles executed limit buys and deposits their SOL as collateral right away.
@@ -67,6 +68,11 @@ export async function GET(req: NextRequest) {
             await checkBlocksFound();
         } catch (e) {
             console.error("checkBlocksFound failed", e);
+        }
+        try {
+            await recordLatency(); // pool latency from Romania and the UK
+        } catch (e) {
+            console.error("recordLatency failed", e);
         }
     });
     return NextResponse.json({ results, bots, nearestLimit });

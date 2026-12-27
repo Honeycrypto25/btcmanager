@@ -40,7 +40,8 @@ import {
     FolderOpen,
     ShieldCheck,
     Activity,
-    Home
+    Home,
+    Gauge
 } from 'lucide-react';
 import { cn } from '@/components/ui/core';
 import { signOut, useSession } from 'next-auth/react';
@@ -70,6 +71,7 @@ const navEntries: NavEntry[] = [
             { name: 'Cycles', href: '/btc/cycle', icon: TrendingDown },
             { name: 'Mining', href: '/btc/mining', icon: Pickaxe },
             { name: 'Mining split', href: '/btc/mining/split', icon: Users },
+            { name: 'Pool latency', href: '/btc/mining/latency', icon: Gauge },
         ],
     },
     {

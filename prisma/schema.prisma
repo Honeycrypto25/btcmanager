@@ -2135,6 +2135,35 @@ model MiningPoolPing {
   @@index([host, port, t])
 }
 
+/// A solo pool on the Pool latency page. Empty table = the default list in src/lib/mining/latency.ts.
+model MiningLatencyPool {
+  id        String   @id @default(cuid())
+  host      String
+  port      Int
+  name      String
+  createdAt DateTime @default(now())
+
+  @@unique([host, port])
+}
+
+/// One latency test of a pool from one country (RO, GB): time to connect to the stratum port from several home connections.
+/// Taken by the hourly cron and by the "Test now" button. Kept 90 days.
+model MiningLatencySample {
+  id       String   @id @default(cuid())
+  host     String
+  port     Int
+  country  String
+  t        DateTime @default(now())
+  ms       Float? // median; null = no connection got an answer
+  low      Float?
+  high     Float?
+  answered Int
+  asked    Int
+
+  @@index([host, port, t])
+  @@index([t])
+}
+
 // One row per day: where the GEOD was (bot wallet + open buy-back orders), for the evolution chart.
 model GeodBalanceSnapshot {
   id       String   @id @default(cuid())

@@ -21,7 +21,10 @@ interface Worker {
     best?: number;
 }
 interface AddressView {
+    /** One id for the whole group: all the miners share one pot. */
     address: string;
+    /** The reward addresses the miners use or have used. */
+    addresses: string[];
     workers: Worker[];
     rows: { person: string; work: number; sharePct: number; ths: number }[];
     total: number;
@@ -653,13 +656,13 @@ export default function MiningSplit({
     const [draft, setDraft] = useState<Draft | null>(null);
     const [openKeys, setOpenKeys] = useState<Set<string>>(new Set()); // miners whose statistics are open
     const [histCache, setHistCache] = useState<Record<string, Pts>>({}); // a miner opened again does not read the database again
-    const [addrHist, setAddrHist] = useState<Record<string, AddrHist>>({}); // hour by hour history per reward address, for the evolution and weekly charts
+    const [addrHist, setAddrHist] = useState<Record<string, AddrHist>>({}); // hour by hour history of the group, for the evolution and weekly charts
     const [histTick, setHistTick] = useState(0);
     const [showOffline, setShowOffline] = useState(false); // the miners list starts with the online ones only
     const [periods, setPeriods] = useState<PeriodRow[]>([]); // closed periods: read when the page opens and after one is closed, not on every refresh
     const [periodsTick, setPeriodsTick] = useState(0);
     const [confirmNew, setConfirmNew] = useState<string[] | null>(null); // new names waiting for the user to decide about closing the period
-    const [closing, setClosing] = useState<string | null>(null); // address whose "start a new period" waits for a second click
+    const [closing, setClosing] = useState(false); // "start a new period" waits for a second click
     const onLoaded = useCallback((k: string, p: Pts) => setHistCache((c) => ({ ...c, [k]: p })), []);
     const toggleOpen = (k: string) =>
         setOpenKeys((o) => {
@@ -803,16 +806,16 @@ export default function MiningSplit({
         }
     }
 
-    /** The "Start new period" button: closes the period of one reward address now (after a second click that confirms it). */
-    async function closePeriodNow(address: string) {
+    /** The "Start new period" button: closes the period now (after a second click that confirms it). */
+    async function closePeriodNow() {
         setBusy(true);
         setMsg(null);
         try {
-            const r = await fetch("/api/mining/periods", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ address }) });
+            const r = await fetch("/api/mining/periods", { method: "POST" });
             const j = (await r.json().catch(() => ({}))) as { error?: string; closed?: boolean };
             if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
             if (!j.closed) setMsg("Nothing to save yet: no work has been counted in this period.");
-            setClosing(null);
+            setClosing(false);
             reload();
             setHistTick((t) => t + 1);
             setPeriodsTick((t) => t + 1);
@@ -859,7 +862,7 @@ export default function MiningSplit({
                         <summary className="cursor-pointer text-primary-strong">How is this calculated?</summary>
                         <p className="mt-2">
                             Every hour the platform saves each worker&apos;s hashrate. A person&apos;s share is the work of each miner times that person&apos;s percentage of the miner, added up over the period, and divided by the work of all the
-                            miners on the reward address. Work counts from the start of the current period: the first sample, or the moment a new person joined and everybody started again from zero.
+                            miners. All the miners are one group: a block found on any of the reward addresses is split this way, and a miner that moves keeps the work it has done. Work counts from the start of the current period: the first sample, or the moment a new person joined and everybody started again from zero.
                         </p>
                     </details>
                 </div>
@@ -888,9 +891,10 @@ export default function MiningSplit({
                 return (
                     <div key={a.address} className="ms-rise overflow-hidden rounded-2xl border border-border bg-gradient-to-b from-surface-strong to-surface" style={vars({ "--d": `${ai * 0.08}s` })}>
                         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-white/[0.015] px-5 py-3.5">
-                            <span className="inline-flex items-center gap-2 font-mono text-[13px] text-muted">
+                            <span className="inline-flex flex-wrap items-center gap-2 font-mono text-[13px] text-muted">
                                 <span className="h-2 w-2 rounded-[3px] bg-primary" style={{ boxShadow: "0 0 12px #d6a24c" }} />
-                                <b className="font-medium text-foreground">{short(a.address)}</b>
+                                <b className="font-sans font-semibold text-foreground">All miners</b>
+                                <span className="text-xs">{a.addresses.map(short).join(" · ")}</span>
                             </span>
                             <div className="flex flex-wrap gap-6">
                                 <Kpi label="Hashrate now" unit="TH/s">
@@ -935,18 +939,18 @@ export default function MiningSplit({
                                     <div className="flex flex-wrap items-center gap-2.5">
                                         <span className="text-xs text-muted">{a.periodStart ? `Share of the work since ${fmtStamp(a.periodStart)}` : "Share of all the work produced so far"}</span>
                                         {canEdit &&
-                                            (closing === a.address ? (
+                                            (closing ? (
                                                 <span className="inline-flex flex-wrap items-center gap-2 rounded-xl border border-primary-strong/40 bg-primary/5 px-3 py-1.5 text-xs" data-testid="close-period-confirm">
                                                     <span className="text-foreground">Save everybody&apos;s numbers in the table below and start from zero?</span>
-                                                    <Button size="sm" disabled={busy} onClick={() => closePeriodNow(a.address)}>
+                                                    <Button size="sm" disabled={busy} onClick={() => closePeriodNow()}>
                                                         Yes, start a new period
                                                     </Button>
-                                                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setClosing(null)}>
+                                                    <Button variant="ghost" size="sm" disabled={busy} onClick={() => setClosing(false)}>
                                                         Cancel
                                                     </Button>
                                                 </span>
                                             ) : (
-                                                <Button variant="ghost" size="sm" onClick={() => setClosing(a.address)}>
+                                                <Button variant="ghost" size="sm" onClick={() => setClosing(true)}>
                                                     Start new period
                                                 </Button>
                                             ))}
@@ -1017,6 +1021,7 @@ export default function MiningSplit({
                                             <div className="flex min-w-[9.5rem] items-center gap-2.5">
                                                 <b className="text-sm font-semibold text-foreground">{w.name}</b>
                                                 <span className="rounded-full border border-border px-2 text-[11px] text-muted">{POOL_LABEL[w.pool] ?? w.pool}</span>
+                                                {a.addresses.length > 1 && <span className="font-mono text-[11px] text-muted">…{w.key.split(":")[1].slice(-6)}</span>}
                                             </div>
                                             {w.best ? (
                                                 <span className="text-xs text-muted" title="Highest share difficulty this miner has ever reached">
@@ -1095,7 +1100,7 @@ export default function MiningSplit({
                                                 {confirmNew ? (
                                                     <div className="mt-1 rounded-xl border border-primary-strong/40 bg-primary/5 p-3 text-xs" data-testid="new-person-confirm">
                                                         <p className="text-foreground">
-                                                            <b>{confirmNew.join(", ")}</b> {confirmNew.length > 1 ? "are new owners" : "is a new owner"} on this reward address.
+                                                            <b>{confirmNew.join(", ")}</b> {confirmNew.length > 1 ? "are new owners" : "is a new owner"} in this group.
                                                         </p>
                                                         <p className="mt-1 text-muted">
                                                             Close the current period? What everybody has now (percentages and work) is saved in the table at the bottom of the page and everybody starts from zero, so the new person does not start behind.
@@ -1161,7 +1166,6 @@ export default function MiningSplit({
                                 <thead>
                                     <tr className="text-[10px] uppercase tracking-wider text-muted">
                                         <th className="py-1.5 pr-4 font-medium">Period</th>
-                                        {data.addresses.length > 1 && <th className="py-1.5 pr-4 font-medium">Address</th>}
                                         <th className="py-1.5 pr-4 font-medium">Total work</th>
                                         <th className="py-1.5 font-medium">Split at the end</th>
                                     </tr>
@@ -1175,7 +1179,6 @@ export default function MiningSplit({
                                                     <div className="text-foreground">{fmtStamp(p.startedAt)}</div>
                                                     <div>→ {fmtStamp(p.endedAt)}</div>
                                                 </td>
-                                                {data.addresses.length > 1 && <td className="py-3 pr-4 font-mono text-xs text-muted">{short(p.address)}</td>}
                                                 <td className="py-3 pr-4 font-mono text-xs text-foreground">{fmtWork(p.total)} TH/s·h</td>
                                                 <td className="py-3">
                                                     <div className="flex h-1.5 w-full min-w-[160px] max-w-[320px] overflow-hidden rounded-full bg-white/[0.06]">
@@ -1205,7 +1208,7 @@ export default function MiningSplit({
                 </div>
             )}
 
-            {data.addresses.length > 0 && <LastBlocks addresses={data.addresses.map((x) => x.address)} found={data.found ?? []} />}
+            {data.addresses.length > 0 && <LastBlocks addresses={data.addresses.flatMap((x) => x.addresses)} found={data.found ?? []} />}
         </section>
     );
 }

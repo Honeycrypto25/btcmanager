@@ -7,6 +7,9 @@
 
 export const UNASSIGNED = "Unassigned";
 
+/** All the miners share one pot, whatever address or pool they mine on. Used where an address identified the pot (periods, history). */
+export const GROUP = "all";
+
 export interface Owner {
     person: string;
     percent: number;
@@ -20,8 +23,8 @@ export interface ShareRow {
 }
 
 /**
- * Names in `incoming` that are not among the `known` owners of a reward address (case-insensitive): the people who would be new.
- * When nobody owns anything on the address yet, the first owners are not "new": there is nobody to be fair to, so it returns none.
+ * Names in `incoming` that are not among the `known` owners of the group (case-insensitive): the people who would be new.
+ * When nobody owns anything yet, the first owners are not "new": there is nobody to be fair to, so it returns none.
  */
 export function newPeople(known: string[], incoming: string[]): string[] {
     if (known.length === 0) return [];
