@@ -127,6 +127,11 @@ function fmtUsd(n: number): string {
     return `${sign}$${Math.abs(n).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+// Token prices move in a narrow range (GEOD trades around a few tens of cents), so they get one decimal more than money.
+function fmtPrice(n: number): string {
+    return `$${n.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })}`;
+}
+
 // Whole tokens (the bot now sells a floored whole-number amount each cycle)
 // display cleanly with no decimals; older fractional lots sold before that
 // change still show up to 4 decimals instead of being rounded away.
@@ -700,7 +705,7 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                     .map((x) => x.o);
                 return (
                     <>
-                        <NearestOrdersCards reverse title={`Cele mai apropiate 3 ordine de țintă · din ${open.length} active`} orders={open.slice(0, 3)} fmt={fmtUsd} />
+                        <NearestOrdersCards reverse title={`Cele mai apropiate 3 ordine de țintă · din ${open.length} active`} orders={open.slice(0, 3)} fmt={fmtPrice} />
                         <Compare30Card
                             note="Profitul se numără în ziua în care s-a executat răscumpărarea; vânzările și ciclurile, după data vânzării."
                             rows={[
@@ -788,7 +793,7 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                     .map((l) => ({ t: new Date(l.soldAt).getTime(), buyPrice: Number(l.sellPriceUsd), targetPrice: Number(l.targetPriceUsd), profitUsd: Number(l.usdcProfit) }));
                 return (
                     <>
-                        {heat.length > 0 && <ProfitHeatmap reverse lots={heat} currentPrice={px} fmt={fmtUsd} fmtUsd={fmtUsd} />}
+                        {heat.length > 0 && <ProfitHeatmap reverse lots={heat} currentPrice={px} fmt={fmtPrice} fmtUsd={fmtUsd} />}
                         <LotPriceChart
                             reverse
                             lots={tokLots.map((l) => ({
@@ -799,7 +804,7 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                                 soldPrice: l.tokenReacquired && l.usdcSpent && Number(l.tokenReacquired) > 0 ? Number(l.usdcSpent) / Number(l.tokenReacquired) : null,
                             }))}
                             currentPrice={px}
-                            fmt={fmtUsd}
+                            fmt={fmtPrice}
                         />
                     </>
                 );
@@ -1141,14 +1146,14 @@ function LotsTable({ single, lots: tableLots, symbolBySettingsId, priceBySetting
                                     })()}
                                 </td>
                                 <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtToken(Number(lot.tokenSold))}</td>
-                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtUsd(Number(lot.sellPriceUsd))}</td>
+                                <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtPrice(Number(lot.sellPriceUsd))}</td>
                                 <td className="py-2 pr-4 whitespace-nowrap text-foreground">{fmtUsd(Number(lot.usdcReceived))}</td>
                                 <td className="py-2 pr-4 whitespace-nowrap text-emerald-300">{fmtUsd(Number(lot.usdcProfit))}</td>
                                 <td className="py-2 pr-4 whitespace-nowrap text-foreground">
-                                    {lot.targetPriceUsd ? fmtUsd(Number(lot.targetPriceUsd)) : "—"}
+                                    {lot.targetPriceUsd ? fmtPrice(Number(lot.targetPriceUsd)) : "—"}
                                 </td>
                                 <td className="py-2 pr-4 whitespace-nowrap text-foreground">
-                                    {currentPriceUsd !== null ? fmtUsd(currentPriceUsd) : "—"}
+                                    {currentPriceUsd !== null ? fmtPrice(currentPriceUsd) : "—"}
                                 </td>
                                 <td className={cn("py-2 pr-4 whitespace-nowrap font-medium", pctChange === null ? "text-faint" : pctIsGood ? "text-emerald-300" : "text-red-300")}>
                                     {pctChange === null ? "—" : `${pctChange >= 0 ? "+" : ""}${pctChange.toFixed(2)}%`}

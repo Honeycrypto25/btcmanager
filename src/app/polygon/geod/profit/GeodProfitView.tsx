@@ -1,5 +1,6 @@
 import type { GeodBotOverview, GeodInvestment } from "@/lib/geod/summary";
 import { GEOD_LEND_POSITION_ID, GEOD_LEND_URL, MIN_SOL_FOR_FEES } from "@/lib/geod/constants";
+import PriceHistory from "./PriceHistory";
 
 interface Position {
     supplyCbbtc: number;
@@ -22,66 +23,6 @@ function Stat({ title, value, sub, warn }: { title: string; value: string; sub?:
             <p className="mt-1 font-mono text-lg font-semibold text-foreground">{value}</p>
             {sub ? <p className={`text-[11px] ${warn ? "text-amber-200" : "text-muted"}`}>{sub}</p> : null}
         </div>
-    );
-}
-
-/** Every cbBTC purchase: the price paid (dots), the running average (orange line) and the amount spent (bars). */
-function PriceHistory({ points, now }: { points: { at: string; usd: number; paid: number; avg: number }[]; now: number | null }) {
-    const all = [...points.flatMap((p) => [p.paid, p.avg]), ...(now ? [now] : [])];
-    const span = Math.max(...all) - Math.min(...all);
-    const pad = Math.max(span * 0.2, Math.max(...all, 1) * 0.005);
-    const lo = Math.min(...all) - pad;
-    const hi = Math.max(...all) + pad;
-    const [left, right, top, bottom] = [56, 590, 12, 150]; // price area
-    const x = (i: number) => (points.length === 1 ? (left + right) / 2 : left + 14 + (i / (points.length - 1)) * (right - left - 28));
-    const y = (v: number) => bottom - ((v - lo) / (hi - lo)) * (bottom - top);
-    const maxUsd = Math.max(...points.map((p) => p.usd), 0.01);
-    const barW = Math.max(3, Math.min(34, (right - left) / points.length - 6));
-    const line = (key: "paid" | "avg") => points.map((p, i) => `${x(i)},${y(p[key])}`).join(" ");
-    const labelled = new Set([0, Math.floor((points.length - 1) / 2), points.length - 1]);
-
-    return (
-        <section className={`${panel} p-5`} style={{ animationDelay: ".03s" }}>
-            <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
-                <h2 className="text-[15px] font-semibold text-foreground">Achiziții cbBTC</h2>
-                <p className="text-[11px] text-muted">
-                    <span className="text-foreground">● preț plătit</span> · <span className="text-[#f7931a]">— preț mediu</span> · <span className="text-emerald-400">┄ preț acum</span> · ▮ USD investiți
-                </p>
-            </div>
-            {points.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-border px-4 py-6 text-center text-sm text-muted">Graficul apare după prima cumpărare.</p>
-            ) : (
-                <svg viewBox="0 0 600 220" className="w-full" role="img" aria-label="Achizițiile de cbBTC, prețul plătit și prețul mediu">
-                    {[0, 0.5, 1].map((k) => {
-                        const v = lo + (hi - lo) * k;
-                        return (
-                            <g key={k}>
-                                <line x1={left} x2={right} y1={y(v)} y2={y(v)} stroke="rgba(255,255,255,0.07)" />
-                                <text x={left - 6} y={y(v) + 3} textAnchor="end" fontSize="10" fill="#8c8a80">
-                                    {usd(v, 0)}
-                                </text>
-                            </g>
-                        );
-                    })}
-                    {now ? <line x1={left} x2={right} y1={y(now)} y2={y(now)} stroke="#34d399" strokeWidth="1" strokeDasharray="4 4" /> : null}
-                    <polyline points={line("paid")} fill="none" stroke="rgba(255,255,255,0.25)" strokeWidth="1" />
-                    <polyline points={line("avg")} fill="none" stroke="#f7931a" strokeWidth="2.5" strokeLinejoin="round" />
-                    {points.map((p, i) => (
-                        <g key={p.at}>
-                            <title>{`${when(p.at)} · ${usd(p.usd)} la ${usd(p.paid, 0)} · medie ${usd(p.avg, 0)}`}</title>
-                            <rect x={x(i) - barW / 2} y={200 - (p.usd / maxUsd) * 36} width={barW} height={(p.usd / maxUsd) * 36} rx="2" fill="rgba(247,147,26,0.35)" />
-                            <circle cx={x(i)} cy={y(p.paid)} r="4" fill="#efece3" />
-                            {points.length === 1 && <circle cx={x(i)} cy={y(p.avg)} r="7" fill="none" stroke="#f7931a" strokeWidth="2" />}
-                            {labelled.has(i) && (
-                                <text x={x(i)} y={214} textAnchor={points.length === 1 ? "middle" : i === 0 ? "start" : i === points.length - 1 ? "end" : "middle"} fontSize="10" fill="#8c8a80">
-                                    {when(p.at)}
-                                </text>
-                            )}
-                        </g>
-                    ))}
-                </svg>
-            )}
-        </section>
     );
 }
 
