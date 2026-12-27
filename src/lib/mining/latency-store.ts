@@ -32,7 +32,7 @@ type LastRow = { host: string; port: number; country: Country; t: Date; ms: numb
 export async function overview(): Promise<Overview> {
     const now = Date.now();
     const from30 = new Date(now - 30 * DAY);
-    const averages = (from: Date) => db.miningLatencySample.groupBy({ by: ["host", "port", "country"], where: { t: { gte: from } }, _avg: { ms: true }, _min: { t: true } });
+    const averages = (from: Date) => db.miningLatencySample.groupBy({ by: ["host", "port", "country"], where: { t: { gte: from } }, _avg: { ms: true }, _min: { t: true }, _count: { _all: true } });
     const [pools, d7, d30, last] = await Promise.all([
         listPools(),
         averages(new Date(now - 7 * DAY)),
@@ -41,8 +41,9 @@ export async function overview(): Promise<Overview> {
             FROM "MiningLatencySample" WHERE t >= ${from30} ORDER BY host, port, country, t DESC`,
     ]);
     const mean = (rows: typeof d7, p: Pool, c: Country) => rows.find((r) => keyOf(r) === keyOf(p) && r.country === c)?._avg.ms ?? null;
+    const runs = (rows: typeof d7, p: Pool) => Math.max(0, ...rows.filter((r) => keyOf(r) === keyOf(p)).map((r) => r._count._all));
     const views = pools.map((p) => {
-        const view: Overview["pools"][number] = { ...p, last: {}, avg: {} };
+        const view: Overview["pools"][number] = { ...p, tests: { d7: runs(d7, p), d30: runs(d30, p) }, last: {}, avg: {} };
         for (const { code } of COUNTRIES) {
             const l = last.find((r) => keyOf(r) === keyOf(p) && r.country === code);
             if (l) view.last[code] = { t: l.t.getTime(), ms: l.ms, low: l.low, high: l.high, answered: l.answered, asked: l.asked };

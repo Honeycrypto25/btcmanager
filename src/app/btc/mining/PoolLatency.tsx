@@ -214,6 +214,9 @@ export default function PoolLatency({ canEdit }: { canEdit: boolean }) {
                                         <td className="px-4 py-3 sm:px-5">
                                             <span className="text-sm font-semibold text-foreground">{p.name}</span>
                                             <span className="block break-all font-mono text-xs text-muted">{key}</span>
+                                            <span className="mt-1 block text-xs text-muted">
+                                                Tests: <b className="font-mono font-semibold text-foreground">{p.tests.d7}</b> in 7 days, <b className="font-mono font-semibold text-foreground">{p.tests.d30}</b> in 30 days
+                                            </span>
                                             {NOTES[key] && <span className="mt-1 block text-xs text-muted">{NOTES[key]}</span>}
                                             <span className="mt-1 flex gap-4">
                                                 <button type="button" aria-expanded={open === key} aria-label={`History of ${p.name}`} onClick={() => setOpen(open === key ? null : key)} className={`${link} hover:text-foreground`}>
@@ -264,9 +267,9 @@ export default function PoolLatency({ canEdit }: { canEdit: boolean }) {
 
             <div className="space-y-1 text-xs text-muted">
                 <p>Fastest first. Tap Romania or UK to order by that country. Crowns mark the three fastest pools of the last test in each country.</p>
-                <p>The big number is the middle result of the last test, from 5 home connections in Romania and 3 in the UK, with the fastest and slowest under it. It is the time to connect to the mining port, not the full stratum reply.</p>
+                <p>The big number is the middle result of the last test, from 5 home connections in Romania and 5 in the UK, with the fastest and slowest under it. It is the time to connect to the mining port, not the full stratum reply.</p>
                 <p>
-                    7 days and 30 days are averages of all tests in that period.
+                    7 days and 30 days are averages of all tests in that period. One test measures both countries; the hourly checks and Test now both count.
                     {data.since ? ` The history starts on ${date(data.since, false)}.` : ""}
                 </p>
             </div>

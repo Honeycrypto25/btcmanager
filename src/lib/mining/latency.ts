@@ -1,14 +1,14 @@
 /**
  * How far a solo pool is from Romania and the UK. Globalping (globalping.io) asks real home connections in both
  * countries to open a TCP connection to the pool's stratum port. Used by the page ("Test now", from the browser) and
- * by the hourly cron. Free limit: 250 tests an hour per IP, and one pool costs 8.
+ * by the hourly cron. Free limit: 250 tests an hour per IP, and one pool costs 10.
  */
 
 const API = "https://api.globalping.io/v1/measurements";
 
 export const COUNTRIES = [
     { code: "RO", name: "Romania", probes: 5 },
-    { code: "GB", name: "UK", probes: 3 },
+    { code: "GB", name: "UK", probes: 5 },
 ] as const;
 export type Country = (typeof COUNTRIES)[number]["code"];
 
@@ -27,6 +27,8 @@ export interface Sample {
 }
 export type Samples = Record<Country, Sample>;
 export interface PoolView extends Pool {
+    /** Test runs in the last 7 and 30 days; one run covers both countries. */
+    tests: { d7: number; d30: number };
     last: Partial<Record<Country, Sample & { t: number }>>;
     avg: Partial<Record<Country, { d7: number | null; d30: number | null }>>;
 }
