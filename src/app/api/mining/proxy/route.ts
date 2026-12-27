@@ -38,8 +38,19 @@ export async function GET(req: NextRequest) {
 
     if (kind === "diff") {
         const r = await upstream("https://blockchain.info/q/getdifficulty");
-        if (!r || r.status !== 200) return NextResponse.json({ error: "difficulty unavailable" }, { status: 502 });
-        return new NextResponse(r.text, { status: 200, headers: { "content-type": "text/plain" } });
+        let text = r && r.status === 200 && Number(r.text) > 0 ? r.text : null;
+        if (!text) {
+            // blockchain.info fails at times: every recent block on mempool.space carries the difficulty too
+            const m = await upstream("https://mempool.space/api/v1/blocks");
+            try {
+                const d = m && m.status === 200 ? Number((JSON.parse(m.text) as { difficulty?: number }[])[0]?.difficulty) : 0;
+                if (d > 0) text = String(d);
+            } catch {
+                // not JSON: reported as unavailable below
+            }
+        }
+        if (!text) return NextResponse.json({ error: "difficulty unavailable" }, { status: 502 });
+        return new NextResponse(text, { status: 200, headers: { "content-type": "text/plain" } });
     }
 
     if (kind === "stats") {

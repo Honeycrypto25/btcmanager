@@ -71,10 +71,12 @@ function usePoll(load: () => void) {
 function toData(j: { addresses: AddressView[]; found?: FoundBlock[] }): Data {
     const miners: Miner[] = [];
     for (const a of j.addresses) {
-        for (const w of a.workers) {
-            if (!(w.ths > 0)) continue;
-            const keys = a.workers.filter((x) => x.name === w.name).map((x) => x.key);
-            miners.push({ id: w.key, name: w.name, pool: w.pool, ths: w.ths, best: w.best, keys });
+        // one row per miner name: the same machine may still be listed on the pool it has just left
+        for (const name of new Set(a.workers.map((w) => w.name))) {
+            const same = a.workers.filter((w) => w.name === name).sort((x, y) => y.ths - x.ths);
+            const ths = same.reduce((s, w) => s + w.ths, 0);
+            if (!(ths >= 0.005)) continue;
+            miners.push({ id: same[0].key, name, pool: same[0].pool, ths, best: same[0].best, keys: same.map((w) => w.key) });
         }
     }
     return { miners: miners.sort((a, b) => b.ths - a.ths), found: j.found ?? [] };

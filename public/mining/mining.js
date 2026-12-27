@@ -132,6 +132,7 @@ function mountRange(box,st,onChange){
   box.addEventListener('change',ev=>{const f=ev.target.dataset&&ev.target.dataset.f;if(!f)return;let v=ev.target.value?new Date(ev.target.value).getTime():null;if(Number.isNaN(v))v=null;if(v!=null&&f==='to')v+=59999;st[f]=v;onChange()});
   paint();
 }
+function median(v){if(!v.length)return null;v=v.slice().sort((a,b)=>a-b);const m=v.length>>1;return v.length%2?v[m]:(v[m-1]+v[m])/2}
 function niceAxis(max){
   if(!(max>0))return{ticks:[0,1],top:1,fmt:v=>v+' H/s'};
   const U=['H/s','kH/s','MH/s','GH/s','TH/s','PH/s','EH/s'];let i=0,m=max;while(m>=1000&&i<U.length-1){m/=1000;i++}
