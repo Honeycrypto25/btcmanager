@@ -81,7 +81,13 @@ function useNarrow(px: number): boolean {
 }
 
 export function FlowCard({ workers: all, color, poolLabel }: { workers: FlowWorker[]; color: (p: string) => string; poolLabel: (p: string) => string }) {
-    const [hl, setHl] = useState<{ w?: number; p?: string } | null>(null);
+    const [hover, setHl] = useState<{ w?: number; p?: string } | null>(null);
+    const [pin, setPin] = useState<{ w?: number; p?: string } | null>(null); // click / tap keeps a miner or a person selected
+    const hl = hover ?? pin;
+    const toggle = (n: { w?: number; p?: string }) => {
+        setHl(null);
+        setPin((c) => (c && c.w === n.w && c.p === n.p ? null : n));
+    };
     const [mode, setMode] = useState<"work" | "now">("now");
     const narrow = useNarrow(560);
     const uid = useId().replace(/:/g, "");
@@ -117,6 +123,7 @@ export function FlowCard({ workers: all, color, poolLabel }: { workers: FlowWork
     const x0 = narrow ? 100 : 212, x1 = narrow ? 250 : 688, mx = (x0 + x1) / 2;
     const fs1 = narrow ? 13 : 12.5, fs2 = narrow ? 11.5 : 11;
     const maxT = Math.max(...workers.map((w) => w.ths), 0.001);
+    const grow: CSSProperties = { transition: "x .2s, y .2s, width .2s, height .2s" };
     const offL = new Map<number, number>();
     const offR = new Map<string, number>();
     const ribs: React.ReactNode[] = [];
@@ -164,6 +171,7 @@ export function FlowCard({ workers: all, color, poolLabel }: { workers: FlowWork
                     ]}
                     onChange={(m) => {
                         setHl(null); // the highlight is by position, and the list changes with the mode
+                        setPin(null);
                         setMode(m);
                     }}
                 />
@@ -184,21 +192,27 @@ export function FlowCard({ workers: all, color, poolLabel }: { workers: FlowWork
                 {dots}
                 {L.map((l) => {
                     const w = workers[l.i];
+                    const big = hl?.w === l.i;
+                    const pct = `${((l.v / total) * 100).toFixed(1)}%`;
                     return (
-                        <g key={`l${l.i}`} className="cursor-pointer" data-testid="flow-miner" onMouseEnter={() => setHl({ w: l.i })}>
-                            <rect x={x0 - 12} y={l.y} width={12} height={l.h} rx={4} fill="#c9c6ba" opacity={0.85} />
-                            <text x={x0 - 22} y={l.y + l.h / 2 - 3} textAnchor="end" fontSize={fs1} fontWeight={600} fill="currentColor">{w.name}</text>
-                            <text className="text-muted" x={x0 - 22} y={l.y + l.h / 2 + 12} textAnchor="end" fontSize={fs2} fill="currentColor">{narrow ? "" : `${poolLabel(w.pool)} · `}{w.ths.toFixed(2)} TH/s</text>
+                        <g key={`l${l.i}`} className="cursor-pointer" data-testid="flow-miner" onMouseEnter={() => setHl({ w: l.i })} onClick={() => toggle({ w: l.i })}>
+                            <rect x={x0 - (big ? 18 : 12)} y={big ? l.y - 4 : l.y} width={big ? 18 : 12} height={big ? l.h + 8 : l.h} rx={big ? 6 : 4} fill={big ? "#f4f2ea" : "#c9c6ba"} opacity={big ? 1 : 0.85} style={grow} />
+                            <text x={x0 - 26} y={l.y + l.h / 2 - (big ? 5 : 3)} textAnchor="end" fontSize={big ? fs1 + 4 : fs1} fontWeight={big ? 700 : 600} fill="currentColor">{w.name}</text>
+                            <text className={big ? "" : "text-muted"} x={x0 - 26} y={l.y + l.h / 2 + (big ? 14 : 12)} textAnchor="end" fontSize={big ? fs2 + 2 : fs2} fill="currentColor">{narrow ? "" : `${poolLabel(w.pool)} · `}{w.ths.toFixed(2)} TH/s{narrow ? "" : ` · ${pct}`}</text>
+                            {narrow && <text className="text-muted" x={x0 - 26} y={l.y + l.h / 2 + 27} textAnchor="end" fontSize={fs2} fill="currentColor">{pct}</text>}
                         </g>
                     );
                 })}
-                {R.map((r) => (
-                    <g key={`p${r.p}`} className="cursor-pointer" data-testid="flow-person" onMouseEnter={() => setHl({ p: r.p })}>
-                        <rect x={x1} y={r.y} width={12} height={r.h} rx={4} fill={color(r.p)} />
-                        <text x={x1 + 22} y={r.y + r.h / 2 - 3} fontSize={fs1} fontWeight={600} fill="currentColor">{r.p}</text>
-                        <text className="text-muted" x={x1 + 22} y={r.y + r.h / 2 + 12} fontSize={fs2} fill="currentColor">{((r.v / total) * 100).toFixed(1)}%{narrow ? "" : ` of the ${mode === "work" ? "work" : "hashrate"}`}</text>
-                    </g>
-                ))}
+                {R.map((r) => {
+                    const big = hl?.p === r.p;
+                    return (
+                        <g key={`p${r.p}`} className="cursor-pointer" data-testid="flow-person" onMouseEnter={() => setHl({ p: r.p })} onClick={() => toggle({ p: r.p })}>
+                            <rect x={x1} y={big ? r.y - 4 : r.y} width={big ? 18 : 12} height={big ? r.h + 8 : r.h} rx={big ? 6 : 4} fill={color(r.p)} style={grow} />
+                            <text x={x1 + 26} y={r.y + r.h / 2 - (big ? 5 : 3)} fontSize={big ? fs1 + 4 : fs1} fontWeight={big ? 700 : 600} fill="currentColor">{r.p}</text>
+                            <text className={big ? "" : "text-muted"} x={x1 + 26} y={r.y + r.h / 2 + (big ? 14 : 12)} fontSize={big ? fs2 + 2 : fs2} fill="currentColor">{((r.v / total) * 100).toFixed(1)}%{narrow ? "" : ` of the ${mode === "work" ? "work" : "hashrate"}`}</text>
+                        </g>
+                    );
+                })}
             </svg>}
         </Glass>
     );

@@ -885,7 +885,7 @@ export default function MiningSplit({
             {data.addresses.map((a, ai) => {
                 const people = [...a.rows].sort((x, y) => y.sharePct - x.sharePct);
                 const maxThs = Math.max(...a.workers.map((w) => w.ths), 0.0001);
-                const online = a.workers.filter((w) => w.ths > 0).length;
+                const online = a.workers.filter((w) => w.ths >= 0.005).length;
                 // a person's miners that produce something now (0.005 TH/s would read 0.00); the ones that are off keep only their past work
                 const onlineOf = (p: string) => a.workers.filter((w) => w.ths >= 0.005 && (p === "Unassigned" ? w.owners.length === 0 : w.owners.some((o) => o.person === p))).length;
                 return (
@@ -998,7 +998,7 @@ export default function MiningSplit({
                                 )}
                             </div>
                             <div className="grid gap-2.5">
-                                {a.workers.filter((w) => showOffline || online === 0 || w.ths > 0).map((w, wi) => (
+                                {a.workers.filter((w) => showOffline || online === 0 || w.ths >= 0.005).map((w, wi) => (
                                     <div key={w.key} className="ms-rise rounded-[14px] border border-border bg-surface-strong px-3.5 py-3 transition hover:border-border-strong" style={vars({ "--d": `${wi * 0.06}s` })}>
                                         <div
                                             role="button"
@@ -1017,7 +1017,7 @@ export default function MiningSplit({
                                             <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0 text-muted transition-transform duration-200" style={{ transform: openKeys.has(w.key) ? "rotate(90deg)" : "none" }} aria-hidden="true">
                                                 <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                                             </svg>
-                                            <span className={`h-[9px] w-[9px] shrink-0 rounded-full ${w.ths > 0 ? "bg-accent ms-dot-on" : "bg-faint"}`} />
+                                            <span className={`h-[9px] w-[9px] shrink-0 rounded-full ${w.ths >= 0.005 ? "bg-accent ms-dot-on" : "bg-faint"}`} />
                                             <div className="flex min-w-[9.5rem] items-center gap-2.5">
                                                 <b className="text-sm font-semibold text-foreground">{w.name}</b>
                                                 <span className="rounded-full border border-border px-2 text-[11px] text-muted">{POOL_LABEL[w.pool] ?? w.pool}</span>
