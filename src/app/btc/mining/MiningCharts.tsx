@@ -104,7 +104,7 @@ export function FlowCard({ workers: all, color, poolLabel }: { workers: FlowWork
     const total = links.reduce((a, l) => a + l.v, 0) || 1;
     const people = [...new Set(links.map((l) => l.person))].map((p) => ({ p, v: links.filter((l) => l.person === p).reduce((a, l) => a + l.v, 0) })).sort((a, b) => b.v - a.v);
     const left = workers.map((w, i) => ({ i, v: val(w) })).sort((a, b) => b.v - a.v);
-    const PAD = 14, GAP = narrow ? 12 : 16, MINH = narrow ? 34 : 30, HB = narrow ? 280 : 300;
+    const PAD = 14, GAP = narrow ? 12 : 16, MINH = narrow ? 58 : 48, HB = narrow ? 280 : 300;
     const avail = HB - PAD * 2 - GAP * (Math.max(left.length, people.length) - 1);
     const sc = Math.max(0.2, avail / total);
     const lay = <T extends { v: number }>(arr: T[]) => {
@@ -193,13 +193,29 @@ export function FlowCard({ workers: all, color, poolLabel }: { workers: FlowWork
                 {L.map((l) => {
                     const w = workers[l.i];
                     const big = hl?.w === l.i;
-                    const pct = `${((l.v / total) * 100).toFixed(1)}%`;
+                    // How this miner's own output (its 100%) is divided between people.
+                    const mine = links.filter((x) => x.wi === l.i);
+                    const equal = w.owners.reduce((a, o) => a + o.percent, 0);
+                    const shares = w.owners.length && equal > 0 ? w.owners.map((o) => ({ p: o.person, pct: (o.percent / equal) * 100 })) : mine.map((x) => ({ p: x.person, pct: 100 }));
+                    const cy = l.y + l.h / 2;
+                    const tx = x0 - 26;
+                    const label = (o: { p: string; pct: number }) => `${o.p} ${+o.pct.toFixed(1)}%`;
                     return (
                         <g key={`l${l.i}`} className="cursor-pointer" data-testid="flow-miner" onMouseEnter={() => setHl({ w: l.i })} onClick={() => toggle({ w: l.i })}>
                             <rect x={x0 - (big ? 18 : 12)} y={big ? l.y - 4 : l.y} width={big ? 18 : 12} height={big ? l.h + 8 : l.h} rx={big ? 6 : 4} fill={big ? "#f4f2ea" : "#c9c6ba"} opacity={big ? 1 : 0.85} style={grow} />
-                            <text x={x0 - 26} y={l.y + l.h / 2 - (big ? 5 : 3)} textAnchor="end" fontSize={big ? fs1 + 4 : fs1} fontWeight={big ? 700 : 600} fill="currentColor">{w.name}</text>
-                            <text className={big ? "" : "text-muted"} x={x0 - 26} y={l.y + l.h / 2 + (big ? 14 : 12)} textAnchor="end" fontSize={big ? fs2 + 2 : fs2} fill="currentColor">{narrow ? "" : `${poolLabel(w.pool)} · `}{w.ths.toFixed(2)} TH/s{narrow ? "" : ` · ${pct}`}</text>
-                            {narrow && <text className="text-muted" x={x0 - 26} y={l.y + l.h / 2 + 27} textAnchor="end" fontSize={fs2} fill="currentColor">{pct}</text>}
+                            <text x={tx} y={cy - (narrow ? 13 : 9)} textAnchor="end" fontSize={big ? fs1 + 3 : fs1} fontWeight={big ? 700 : 600} fill="currentColor">{w.name}</text>
+                            <text className={big ? "" : "text-muted"} x={tx} y={cy + (narrow ? 1 : 7)} textAnchor="end" fontSize={big ? fs2 + 1 : fs2} fill="currentColor">{narrow ? "" : `${poolLabel(w.pool)} · `}{w.ths.toFixed(2)} TH/s</text>
+                            {narrow ? (
+                                shares.map((o, i) => (
+                                    <text key={o.p} x={tx} y={cy + 15 + i * 13} textAnchor="end" fontSize={fs2} fontWeight={600} fill={color(o.p)}>{label(o)}</text>
+                                ))
+                            ) : (
+                                <text data-testid="flow-miner-split" x={tx} y={cy + 23} textAnchor="end" fontSize={big ? fs2 + 1 : fs2} fontWeight={600} fill="currentColor">
+                                    {shares.map((o, i) => (
+                                        <tspan key={o.p} fill={color(o.p)}>{i ? "  ·  " : ""}{label(o)}</tspan>
+                                    ))}
+                                </text>
+                            )}
                         </g>
                     );
                 })}
