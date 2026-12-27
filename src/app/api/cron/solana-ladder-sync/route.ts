@@ -7,7 +7,6 @@ import { expirePageCache } from "@/lib/page-cache";
 import { syncAllBotOrders, type OrdersSyncTrigger } from "@/lib/orders-sync";
 import { db } from "@/lib/db";
 import { ladderPace } from "@/lib/solana/ladder-pace";
-import { recordPoolPings } from "@/lib/mining/pool-ping";
 import { checkBlocksFound } from "@/lib/mining/block-check";
 import { recordWork } from "@/lib/mining/split";
 
@@ -56,15 +55,9 @@ export async function GET(req: NextRequest) {
     } catch (e) {
         console.error("nearestLimit failed", e);
     }
-    // Once an hour (whichever trigger comes first): measure the solo-mining pools for the ranking on /btc/mining, and
-    // save each worker's hourly hashrate for the reward split, and look for a block found by a miner (email only then). Runs after the response, reuses this run's database
+    // Once an hour (whichever trigger comes first): save each worker's hourly hashrate for the reward split, and look for a block found by a miner (email only then). Runs after the response, reuses this run's database
     // connection, and never affects the sync result. Each step limits itself to one pass per hour.
     after(async () => {
-        try {
-            await recordPoolPings();
-        } catch (e) {
-            console.error("recordPoolPings failed", e);
-        }
         try {
             await recordWork(); // before the block check, so a split saved for a new block includes this hour
         } catch (e) {
