@@ -5,6 +5,13 @@ import { computeShares, keyParts, liveExtra, periodWeight, splitSats, workerKey,
 
 const HOUR_MS = 3600000;
 
+/** Workers that point at a reward address but must not count in the split. Exact worker names. */
+const EXCLUDED_WORKERS = ["Eva"];
+/** Prisma filter that leaves their samples out of every read. */
+const COUNTED = { NOT: EXCLUDED_WORKERS.map((w) => ({ key: { endsWith: `:${w}` } })) };
+/** The pool's workers without the excluded ones. */
+const countedStats = async (pool: string, address: string) => (await fetchWorkerStats(pool, address)).filter((w) => !EXCLUDED_WORKERS.includes(w.name));
+
 /**
  * Splitting a block reward between the people who own the miners.
  *
@@ -39,7 +46,7 @@ export async function recordWork(): Promise<{ miners: number; samples: number; f
         if (done.has(id(m.userId, m.pool, m.address))) continue;
         looked++;
         try {
-            const stats = await fetchWorkerStats(m.pool, m.address);
+            const stats = await countedStats(m.pool, m.address);
             const data = stats.filter((w) => w.ghs1h > 0).map((w) => ({ userId: m.userId, key: workerKey(m.pool, m.address, w.name), hour, ghs: w.ghs1h }));
             if (data.length > 0) {
                 const r = await db.miningWork.createMany({ data, skipDuplicates: true });
@@ -85,7 +92,7 @@ function liveStats(pool: string, address: string): Promise<WorkerStat[]> {
     const k = `${pool}:${address}`;
     const hit = liveCache.get(k);
     if (hit && Date.now() - hit.t < LIVE_TTL_MS) return hit.stats;
-    const stats = fetchWorkerStats(pool, address);
+    const stats = countedStats(pool, address);
     liveCache.set(k, { t: Date.now(), stats });
     stats.catch(() => liveCache.delete(k));
     return stats;
@@ -116,10 +123,10 @@ export interface SplitView {
 export async function getSplitView(userId: string, opts: { live?: boolean } = {}): Promise<SplitView> {
     const now = Date.now();
     const [sums, ownerRows, miners, recent, closed] = await Promise.all([
-        db.miningWork.groupBy({ by: ["key"], where: { userId }, _sum: { ghs: true }, _max: { at: true } }),
+        db.miningWork.groupBy({ by: ["key"], where: { ...COUNTED, userId }, _sum: { ghs: true }, _max: { at: true } }),
         db.miningOwner.findMany({ where: { userId } }),
         db.miningMiner.findMany({ where: { userId }, select: { address: true, pool: true } }),
-        db.miningWork.findMany({ where: { userId, hour: { gte: new Date(now - 4 * 3600000) } }, orderBy: { hour: "desc" }, select: { key: true, ghs: true } }),
+        db.miningWork.findMany({ where: { ...COUNTED, userId, hour: { gte: new Date(now - 4 * 3600000) } }, orderBy: { hour: "desc" }, select: { key: true, ghs: true } }),
         db.miningPeriod.groupBy({ by: ["address"], where: { userId }, _max: { endedAt: true } }),
     ]);
     const work: Record<string, number> = {};
@@ -203,8 +210,8 @@ async function applyPeriods(userId: string, starts: Map<string, Date>, work: Rec
             const t0 = start.getTime();
             const edge = new Date(t0 + HOUR_MS);
             const [bulk, boundary] = await Promise.all([
-                db.miningWork.groupBy({ by: ["key"], where: { userId, key: { contains: marker }, at: { gte: edge } }, _sum: { ghs: true }, _max: { at: true } }),
-                db.miningWork.findMany({ where: { userId, key: { contains: marker }, at: { gt: start, lt: edge } }, select: { key: true, ghs: true, at: true } }),
+                db.miningWork.groupBy({ by: ["key"], where: { ...COUNTED, userId, key: { contains: marker }, at: { gte: edge } }, _sum: { ghs: true }, _max: { at: true } }),
+                db.miningWork.findMany({ where: { ...COUNTED, userId, key: { contains: marker }, at: { gt: start, lt: edge } }, select: { key: true, ghs: true, at: true } }),
             ]);
             for (const key of Object.keys(work)) {
                 if (!key.includes(marker)) continue;
@@ -247,7 +254,7 @@ export async function closePeriod(userId: string, address: string, reason: "new-
     let startedAt: Date;
     if (view.periodStart) startedAt = new Date(view.periodStart);
     else {
-        const first = await db.miningWork.aggregate({ where: { userId, key: { contains: `:${address}:` } }, _min: { at: true } });
+        const first = await db.miningWork.aggregate({ where: { ...COUNTED, userId, key: { contains: `:${address}:` } }, _min: { at: true } });
         startedAt = first._min.at ? new Date(first._min.at.getTime() - HOUR_MS) : endedAt; // the first sample is the average of the hour before it
     }
     const rows = view.rows.map((r) => ({ person: r.person, work: Math.round(r.work * 1000) / 1000, sharePct: Math.round(r.sharePct * 100) / 100 }));
@@ -285,7 +292,7 @@ export async function getWorkerHistory(userId: string, key: string, days = 30): 
     const d = Math.min(120, Math.max(1, Math.floor(days) || 30));
     const since = new Date(Math.floor(Date.now() / 3600000) * 3600000 - d * 86400000);
     const rows = await db.miningWork.findMany({
-        where: { userId, key, hour: { gte: since } },
+        where: { ...COUNTED, userId, key, hour: { gte: since } },
         orderBy: { hour: "asc" },
         select: { hour: true, ghs: true },
     });
@@ -314,8 +321,8 @@ export async function getAddressHistory(userId: string, days = 84): Promise<Addr
     const n = d * 24;
     const start = nowH - (n - 1) * HOUR_MS;
     const [rows, before, ownerRows] = await Promise.all([
-        db.miningWork.findMany({ where: { userId, hour: { gte: new Date(start) } }, select: { key: true, hour: true, ghs: true } }),
-        db.miningWork.groupBy({ by: ["key"], where: { userId, hour: { lt: new Date(start) } }, _sum: { ghs: true } }),
+        db.miningWork.findMany({ where: { ...COUNTED, userId, hour: { gte: new Date(start) } }, select: { key: true, hour: true, ghs: true } }),
+        db.miningWork.groupBy({ by: ["key"], where: { ...COUNTED, userId, hour: { lt: new Date(start) } }, _sum: { ghs: true } }),
         db.miningOwner.findMany({ where: { userId } }),
     ]);
     // the current hour only counts once somebody has been sampled in it: before that it is "not taken yet", not zero hashrate
