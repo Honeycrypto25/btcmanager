@@ -17,6 +17,8 @@ interface Worker {
     work: number;
     ths: number;
     owners: Owner[];
+    /** Highest share difficulty ever, on any pool (0 when not known). */
+    best?: number;
 }
 interface AddressView {
     address: string;
@@ -610,6 +612,17 @@ function MinerPanel({ w, color, historyUrl, pts, onLoaded, onLocked }: { w: Work
     );
 }
 
+/** 2495774302 -> "2.50G". */
+function fmtDiff(d: number): string {
+    const u = ["", "K", "M", "G", "T", "P"];
+    let i = 0;
+    while (d >= 1000 && i < u.length - 1) {
+        d /= 1000;
+        i++;
+    }
+    return `${d >= 100 ? d.toFixed(0) : d.toFixed(2)}${u[i]}`;
+}
+
 export default function MiningSplit({
     refreshMs = 30000,
     dataUrl = "/api/mining/split?live=1",
@@ -1005,6 +1018,11 @@ export default function MiningSplit({
                                                 <b className="text-sm font-semibold text-foreground">{w.name}</b>
                                                 <span className="rounded-full border border-border px-2 text-[11px] text-muted">{POOL_LABEL[w.pool] ?? w.pool}</span>
                                             </div>
+                                            {w.best ? (
+                                                <span className="text-xs text-muted" title="Highest share difficulty this miner has ever reached">
+                                                    Best ever <b className="font-mono font-semibold text-[#f7931a]">{fmtDiff(w.best)}</b>
+                                                </span>
+                                            ) : null}
                                             <div className="min-w-[11rem] flex-1">
                                                 <div className="mb-1.5 flex justify-between text-xs text-muted">
                                                     <span>Now</span>

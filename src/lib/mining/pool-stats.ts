@@ -7,6 +7,8 @@ export interface WorkerStat {
     ghs1h: number;
     /** What the worker does right now (the pool's short average, a few minutes). */
     ghsNow: number;
+    /** Highest share difficulty the pool remembers for this worker (0 when it does not say). */
+    best: number;
 }
 
 async function getJson(url: string, ms = 10000): Promise<unknown> {
@@ -50,22 +52,29 @@ export async function fetchWorkerStats(pool: string, addr: string): Promise<Work
     const a = encodeURIComponent(addr);
     if (pool === "at") {
         const j = (await getJson(`https://w9hv08n3kh.execute-api.us-east-1.amazonaws.com/prod/api/v2/dashboard/${a}`)) as {
-            workers?: { name?: string; avgHashrate1h?: number | string; currentHashrate?: number | string }[];
+            workers?: { name?: string; avgHashrate1h?: number | string; currentHashrate?: number | string; bestShare?: { difficulty?: number } }[];
+            bestShare?: { difficulty?: number; worker?: string };
         };
-        return (j.workers ?? []).map((w) => ({
+        const list = (j.workers ?? []).map((w) => ({
             name: workerName(w.name),
             ghs1h: (Number(w.avgHashrate1h ?? w.currentHashrate) || 0) / 1e9,
             ghsNow: (Number(w.currentHashrate ?? w.avgHashrate1h) || 0) / 1e9,
+            best: Number(w.bestShare?.difficulty) || 0,
         }));
+        // the address record may belong to a worker that has since left the pool
+        const top = j.bestShare?.worker ? { name: workerName(j.bestShare.worker), best: Number(j.bestShare.difficulty) || 0 } : null;
+        if (top && !list.some((w) => w.name === top.name)) list.push({ name: top.name, ghs1h: 0, ghsNow: 0, best: top.best });
+        return list;
     }
     if (pool === "pp") {
-        const j = (await getJson(`https://public-pool.io:40557/api/client/${a}`)) as { workers?: { name?: string; hashRate?: number | string }[] };
-        return (j.workers ?? []).map((w) => ({ name: String(w.name ?? ""), ghs1h: (Number(w.hashRate) || 0) / 1e9, ghsNow: (Number(w.hashRate) || 0) / 1e9 }));
+        const j = (await getJson(`https://public-pool.io:40557/api/client/${a}`)) as { workers?: { name?: string; hashRate?: number | string; bestDifficulty?: number | string }[] };
+        return (j.workers ?? []).map((w) => ({ name: String(w.name ?? ""), ghs1h: (Number(w.hashRate) || 0) / 1e9, ghsNow: (Number(w.hashRate) || 0) / 1e9, best: Number(w.bestDifficulty) || 0 }));
     }
-    const j = (await getJson(ckStatsUrl(pool, addr))) as { worker?: { workername?: string; hashrate1hr?: unknown; hashrate5m?: unknown; hashrate1m?: unknown }[] };
+    const j = (await getJson(ckStatsUrl(pool, addr))) as { worker?: { workername?: string; hashrate1hr?: unknown; hashrate5m?: unknown; hashrate1m?: unknown; bestever?: number | string; bestshare?: number | string }[] };
     return (j.worker ?? []).map((w) => ({
         name: workerName(w.workername),
         ghs1h: (parseHashrate(w.hashrate1hr ?? w.hashrate5m) ?? 0) / 1e9,
         ghsNow: (parseHashrate(w.hashrate5m ?? w.hashrate1m ?? w.hashrate1hr) ?? 0) / 1e9,
+        best: Number(w.bestever ?? w.bestshare) || 0,
     }));
 }

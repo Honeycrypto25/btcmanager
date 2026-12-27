@@ -26,6 +26,20 @@ const countedStats = async (pool: string, address: string) => (await fetchWorker
  * A = 1.8 + 1.8 = 3.6, B = 1.8, total 5.4 -> A 66.7%, B 33.3%.
  */
 
+/** Keeps each miner's highest share ever: writes only when the pool shows a higher one than stored. */
+async function saveBests(userId: string, address: string, stats: WorkerStat[], stored: Map<string, number>): Promise<void> {
+    for (const w of stats) {
+        const key = `${address}:${w.name}`;
+        if (!(w.best > (stored.get(key) ?? 0))) continue;
+        stored.set(key, w.best);
+        await db.miningBest
+            .upsert({ where: { userId_key: { userId, key } }, create: { userId, key, best: w.best }, update: { best: w.best, at: new Date() } })
+            .catch((e) => console.warn("[mining-best] not saved", (e as Error).message));
+    }
+}
+const loadBests = async (where: { userId?: string }) => new Map((await db.miningBest.findMany({ where })).map((b) => [`${b.userId}|${b.key}`, b.best]));
+const ownBests = (all: Map<string, number>, userId: string) => new Map([...all].filter(([k]) => k.startsWith(`${userId}|`)).map(([k, v]) => [k.slice(userId.length + 1), v]));
+
 /**
  * Saves the current hourly sample of every worker of every tracked miner. Workers already sampled this hour are left alone, a miner
  * whose pool could not be read is tried again on the next trigger. Costs no extra database wake-up: it runs inside the hourly cron.
@@ -39,6 +53,7 @@ export async function recordWork(): Promise<{ miners: number; samples: number; f
     // by pool family: a miner moved between two servers of one pool within the hour is the same work, so it is not sampled twice
     const id = (userId: string, pool: string, address: string) => `${userId}|${poolFamily(pool)}:${address}`;
     const done = new Set(have.map((h) => id(h.userId, keyParts(h.key).pool, keyParts(h.key).address)));
+    const bests = await loadBests({});
     let samples = 0;
     let failed = 0;
     let looked = 0;
@@ -47,6 +62,7 @@ export async function recordWork(): Promise<{ miners: number; samples: number; f
         looked++;
         try {
             const stats = await countedStats(m.pool, m.address);
+            await saveBests(m.userId, m.address, stats, ownBests(bests, m.userId));
             const data = stats.filter((w) => w.ghs1h > 0).map((w) => ({ userId: m.userId, key: workerKey(m.pool, m.address, w.name), hour, ghs: w.ghs1h }));
             if (data.length > 0) {
                 const r = await db.miningWork.createMany({ data, skipDuplicates: true });
@@ -69,6 +85,8 @@ export interface WorkerView {
     /** Latest hourly sample in TH/s (0 when the worker was not seen in the last 4 hours). */
     ths: number;
     owners: Owner[];
+    /** Highest share difficulty this miner has ever reached, on any pool (0 when not known yet). */
+    best: number;
 }
 export interface PersonRow extends ShareRow {
     /** The person's hashrate now in TH/s: the latest sample of each miner times the person's percent of it. */
@@ -147,6 +165,8 @@ export async function getSplitView(userId: string, opts: { live?: boolean } = {}
         if (!(r.key in rate) && tracked.has(`${p.pool}:${p.address}`)) rate[r.key] = r.ghs / 1000;
     }
 
+    const bests = ownBests(await loadBests({ userId }), userId);
+
     let live = false;
     if (opts.live) {
         // ... or what the pools report right now
@@ -155,6 +175,7 @@ export async function getSplitView(userId: string, opts: { live?: boolean } = {}
             if (res.status !== "fulfilled") continue;
             live = true;
             const { m, stats } = res.value;
+            await saveBests(userId, m.address, stats, bests);
             const seen = new Set<string>();
             for (const w of stats) {
                 const key = workerKey(m.pool, m.address, w.name);
@@ -185,7 +206,7 @@ export async function getSplitView(userId: string, opts: { live?: boolean } = {}
         out.push({
             address,
             workers: keys
-                .map((key) => ({ key, pool: keyParts(key).pool, name: keyParts(key).worker, work: work[key] ?? 0, ths: r[key], owners: owners[key] ?? [] }))
+                .map((key) => ({ key, pool: keyParts(key).pool, name: keyParts(key).worker, work: work[key] ?? 0, ths: r[key], owners: owners[key] ?? [], best: bests.get(`${address}:${keyParts(key).worker}`) ?? 0 }))
                 .sort((a, b) => b.work - a.work),
             rows: rows.map((x) => ({ ...x, ths: nowByPerson.get(x.person) ?? 0 })),
             total,

@@ -2064,6 +2064,17 @@ model MiningWork {
   @@index([userId, hour])
 }
 
+/// The highest share difficulty a miner has ever submitted. key = "address:worker", without the pool, so it survives a pool change.
+model MiningBest {
+  id     String   @id @default(cuid())
+  userId String
+  key    String
+  best   Float
+  at     DateTime @default(now())
+
+  @@unique([userId, key])
+}
+
 /// A closed accounting period of one reward address. The work and percentages the page shows count only from the end of the last
 /// closed period, so a person who joins later does not start behind. data = { rows: [{ person, work, sharePct }], total } as it was when closed.
 model MiningPeriod {
