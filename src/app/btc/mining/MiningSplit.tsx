@@ -642,6 +642,7 @@ export default function MiningSplit({
     const [histCache, setHistCache] = useState<Record<string, Pts>>({}); // a miner opened again does not read the database again
     const [addrHist, setAddrHist] = useState<Record<string, AddrHist>>({}); // hour by hour history per reward address, for the evolution and weekly charts
     const [histTick, setHistTick] = useState(0);
+    const [showOffline, setShowOffline] = useState(false); // the miners list starts with the online ones only
     const [periods, setPeriods] = useState<PeriodRow[]>([]); // closed periods: read when the page opens and after one is closed, not on every refresh
     const [periodsTick, setPeriodsTick] = useState(0);
     const [confirmNew, setConfirmNew] = useState<string[] | null>(null); // new names waiting for the user to decide about closing the period
@@ -961,9 +962,26 @@ export default function MiningSplit({
 
                         <div className="px-5 pb-5">
                             {addrHist[a.address] && <AllMinersStats hist={addrHist[a.address]} />}
-                            <h3 className="mb-3 mt-1.5 text-[15px] font-semibold text-foreground">Miners</h3>
+                            <div className="mb-3 mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                                <h3 className="text-[15px] font-semibold text-foreground">Miners</h3>
+                                {online > 0 && online < a.workers.length && (
+                                    <div className="inline-flex overflow-hidden rounded-xl border border-border text-xs" role="group" aria-label="Which miners to show">
+                                        {[false, true].map((all) => (
+                                            <button
+                                                key={String(all)}
+                                                type="button"
+                                                aria-pressed={showOffline === all}
+                                                onClick={() => setShowOffline(all)}
+                                                className={`px-3 py-1.5 transition ${showOffline === all ? "bg-primary/15 font-semibold text-primary-strong" : "text-muted hover:text-foreground"}`}
+                                            >
+                                                {all ? `All (${a.workers.length})` : `Online (${online})`}
+                                            </button>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
                             <div className="grid gap-2.5">
-                                {a.workers.map((w, wi) => (
+                                {a.workers.filter((w) => showOffline || online === 0 || w.ths > 0).map((w, wi) => (
                                     <div key={w.key} className="ms-rise rounded-[14px] border border-border bg-surface-strong px-3.5 py-3 transition hover:border-border-strong" style={vars({ "--d": `${wi * 0.06}s` })}>
                                         <div
                                             role="button"
@@ -1103,6 +1121,9 @@ export default function MiningSplit({
                                     </div>
                                 ))}
                             </div>
+                            {!showOffline && online > 0 && online < a.workers.length && (
+                                <p className="mt-2.5 text-xs text-muted">{a.workers.length - online} offline hidden. Their past work still counts in the split.</p>
+                            )}
                         </div>
                     </div>
                 );
