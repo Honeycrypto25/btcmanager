@@ -75,7 +75,7 @@ function CountedNote({ u }: { u: CountedUsage }) {
 }
 
 export function ApiUsageClient({ report }: { report: ApiUsageReport }) {
-    const { oneinch, jupiter, alchemy, neon, cloudflare } = report;
+    const { oneinch, jupiter, jupiterErrors, alchemy, neon, cloudflare } = report;
     const chains = Object.entries(oneinch.byChain).sort((a, b) => b[1] - a[1]);
     return (
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
@@ -210,6 +210,33 @@ export function ApiUsageClient({ report }: { report: ApiUsageReport }) {
                 <div className="mt-3">
                     <CountedNote u={jupiter} />
                 </div>
+                <h3 className="mb-2 mt-5 text-sm font-medium text-foreground">Ultimele cereri refuzate sau eșuate (ora UTC)</h3>
+                {jupiterErrors.length === 0 ? (
+                    <p className="text-xs text-muted">Nimic înregistrat încă. Mesajele se salvează de acum înainte și se păstrează 14 zile.</p>
+                ) : (
+                    <div className="max-h-80 overflow-auto rounded-lg border border-white/10">
+                        <table className="w-full text-left text-xs">
+                            <thead className="sticky top-0 bg-[#111] text-muted">
+                                <tr>
+                                    {["Când", "Cine", "Cerere", "Cod", "Mesaj"].map((h) => (
+                                        <th key={h} className="px-3 py-2 font-medium">{h}</th>
+                                    ))}
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {jupiterErrors.map((e) => (
+                                    <tr key={e.id} className="border-t border-white/5 align-top">
+                                        <td className="whitespace-nowrap px-3 py-1.5 font-mono text-muted">{e.at.slice(8, 10)}.{e.at.slice(5, 7)} {e.at.slice(11, 19)}</td>
+                                        <td className="whitespace-nowrap px-3 py-1.5 text-foreground">{e.source ?? "—"}</td>
+                                        <td className="px-3 py-1.5 font-mono text-muted">{e.endpoint}</td>
+                                        <td className={`px-3 py-1.5 font-mono ${e.status === 429 ? "text-amber-300" : "text-red-300"}`}>{e.status ?? "rețea"}</td>
+                                        <td className="break-all px-3 py-1.5 text-muted">{e.message}</td>
+                                    </tr>
+                                ))}
+                            </tbody>
+                        </table>
+                    </div>
+                )}
             </Card>
         </div>
     );

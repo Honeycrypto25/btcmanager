@@ -46,14 +46,14 @@ async function reconcile(userId: string, plan: Plan, wallet: string): Promise<{ 
     const open = await db.solanaLadderOrder.findMany({ where: { userId, planId: plan.id, status: "PLACED" } });
     const out = { filled: 0, cancelled: 0 };
     if (open.length === 0) return out;
-    const active = await getActiveTriggerOrders(wallet);
+    const active = await getActiveTriggerOrders(wallet, { source: "Plan pe scădere" });
     const now = new Date();
     for (const o of open) {
         if (active.has(o.jupiterOrderKey)) {
             await db.solanaLadderOrder.update({ where: { id: o.id }, data: { lastCheckedAt: now } });
             continue;
         }
-        const order = await getHistoricalTriggerOrder(wallet, o.jupiterOrderKey);
+        const order = await getHistoricalTriggerOrder(wallet, o.jupiterOrderKey, "Plan pe scădere");
         if (!order) {
             await db.solanaLadderOrder.update({ where: { id: o.id }, data: { lastCheckedAt: now } }); // not in history yet — look again next run
             continue;
@@ -200,7 +200,7 @@ async function cancelPlaced(userId: string, orderId: string, keypair: Awaited<Re
     try {
         await cancelTriggerV1Order({ keypair, orderKey: o.jupiterOrderKey });
     } catch (e) {
-        const active = await getActiveTriggerOrders(keypair.publicKey.toBase58()).catch(() => null);
+        const active = await getActiveTriggerOrders(keypair.publicKey.toBase58(), { source: "Plan pe scădere (anulare)", fresh: true }).catch(() => null);
         if (active && !active.has(o.jupiterOrderKey)) {
             await log(userId, "warn", `Nivel ${o.levelIndex}: ordinul nu mai e activ la Jupiter (probabil executat) — îl lămuresc la următoarea sincronizare.`, planName);
             return false;

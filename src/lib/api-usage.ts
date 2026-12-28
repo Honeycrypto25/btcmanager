@@ -23,6 +23,25 @@ export async function trackApiCall(provider: ApiProvider, bucket: string, status
     }
 }
 
+/** Remembers why a request was refused or failed. Best-effort, like the counter. */
+export async function logApiError(entry: { provider: ApiProvider; url: string; source?: string; status: number | null; message: string }): Promise<void> {
+    try {
+        const u = new URL(entry.url);
+        const state = u.searchParams.get("orderStatus");
+        await db.apiErrorLog.create({
+            data: {
+                provider: entry.provider,
+                endpoint: state ? `${u.pathname} (${state})` : u.pathname,
+                source: entry.source ?? null,
+                status: entry.status,
+                message: entry.message.slice(0, 300),
+            },
+        });
+    } catch (err) {
+        console.error("logApiError failed", err);
+    }
+}
+
 /** "https://api.1inch.dev/swap/v6.1/8453/quote?…" → "swap:8453" (product + chain id). */
 export function oneInchBucket(url: string): string {
     try {

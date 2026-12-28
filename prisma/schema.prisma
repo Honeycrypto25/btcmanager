@@ -1890,6 +1890,19 @@ model ApiUsageDaily {
   @@index([day])
 }
 
+// The last refused (429) or failed requests to an external API, shown in Admin → Consum API. Kept 14 days.
+model ApiErrorLog {
+  id       String   @id @default(cuid())
+  provider String
+  endpoint String // path only, never the query (it carries wallet addresses) or headers
+  source   String? // which bot asked, when known
+  status   Int? // null = the request never got an answer
+  message  String?  @db.Text
+  at       DateTime @default(now())
+
+  @@index([at])
+}
+
 // Daily UTC high/low per asset and per source (Coinbase and Binance are both stored), so the page does not
 // refetch history on every visit. Every 6 hours today and the last 3 closed days are re-checked; a change to a day that was
 // already final is logged in PriceCorrection.

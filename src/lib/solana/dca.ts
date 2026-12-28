@@ -53,7 +53,7 @@ async function reconcileOpenLots(userId: string, walletAddress: string): Promise
     const result: ReconcileResult = { checked: openLots.length, filled: 0, cancelled: 0 };
     if (openLots.length === 0) return result;
 
-    const activeOrders = await getActiveTriggerOrders(walletAddress);
+    const activeOrders = await getActiveTriggerOrders(walletAddress, { source: "DCA SOL" });
     const now = new Date();
 
     for (const lot of openLots) {
@@ -67,7 +67,7 @@ async function reconcileOpenLots(userId: string, walletAddress: string): Promise
 
         // No longer active — it must have filled or been cancelled. Only now
         // is an individual (more expensive) history lookup worth doing.
-        const order = await getHistoricalTriggerOrder(walletAddress, lot.jupiterOrderKey);
+        const order = await getHistoricalTriggerOrder(walletAddress, lot.jupiterOrderKey, "DCA SOL");
         if (!order) {
             // Not found anywhere yet (e.g. propagation delay right after creation) — just mark checked, try again next run.
             await db.solanaLot.update({ where: { id: lot.id }, data: { lastCheckedAt: now } });

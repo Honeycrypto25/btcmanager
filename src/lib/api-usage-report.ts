@@ -40,6 +40,7 @@ export interface ApiUsageReport {
     generatedAt: string;
     oneinch: CountedUsage & { limit: number; cycleStart: string; cycleEnd: string; cycleTotal: number; byChain: Record<string, number> };
     jupiter: CountedUsage;
+    jupiterErrors: { id: string; at: string; endpoint: string; source: string | null; status: number | null; message: string | null }[]; // newest first
     alchemy: {
         configured: boolean;
         error: string | null;
@@ -322,6 +323,9 @@ export async function getApiUsageReport(): Promise<ApiUsageReport> {
         loadNeon(now),
         loadCloudflare(now),
     ]);
+    // Errors are kept 14 days; older rows are removed here. The page must still open if this table cannot be read.
+    await db.apiErrorLog.deleteMany({ where: { at: { lt: new Date(now.getTime() - 14 * DAY) } } }).catch(() => null);
+    const jupiterErrors = await db.apiErrorLog.findMany({ where: { provider: "jupiter" }, orderBy: { at: "desc" }, take: 50 }).catch(() => []);
     const first = (p: string) => firsts.find((f) => f.provider === p)?._min.day ?? null;
     const oneinchRows = rows.filter((r) => r.provider === "1inch");
     const jupiterRows = rows.filter((r) => r.provider === "jupiter");
@@ -347,6 +351,7 @@ export async function getApiUsageReport(): Promise<ApiUsageReport> {
             byChain,
         },
         jupiter: summarize(jupiterRows, now, (b) => b, first("jupiter")),
+        jupiterErrors: jupiterErrors.map((e) => ({ id: e.id, at: e.at.toISOString(), endpoint: e.endpoint, source: e.source, status: e.status, message: e.message })),
         alchemy,
         neon,
         cloudflare,

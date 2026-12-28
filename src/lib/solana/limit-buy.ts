@@ -77,7 +77,7 @@ export async function cancelSolanaLimitBuy(userId: string, id: string, note = "A
         await cancelTriggerV1Order({ keypair, orderKey: order.jupiterOrderKey });
     } catch (e) {
         // Already gone from Jupiter's active list (filled or cancelled elsewhere)? Let the next check settle its real state instead of guessing here.
-        const active = await getActiveTriggerOrders(keypair.publicKey.toBase58());
+        const active = await getActiveTriggerOrders(keypair.publicKey.toBase58(), { source: "Ordine limit (anulare)", fresh: true });
         if (active.has(order.jupiterOrderKey)) throw e;
         throw new Error("Ordinul nu mai e activ la Jupiter (probabil executat) — apasă „Verifică ordinele”.");
     }
@@ -100,7 +100,7 @@ export async function reconcileSolanaLimitBuys(userId: string, walletAddress: st
     const result: LimitBuyReconcileResult = { checked: open.length, filled: 0, cancelled: 0 };
     if (open.length === 0) return result;
 
-    const active = await getActiveTriggerOrders(walletAddress);
+    const active = await getActiveTriggerOrders(walletAddress, { source: "Ordine limit" });
     const now = new Date();
 
     for (const o of open) {
@@ -108,7 +108,7 @@ export async function reconcileSolanaLimitBuys(userId: string, walletAddress: st
             await db.solanaBuyOrder.update({ where: { id: o.id }, data: { lastCheckedAt: now } });
             continue;
         }
-        const order = await getHistoricalTriggerOrder(walletAddress, o.jupiterOrderKey);
+        const order = await getHistoricalTriggerOrder(walletAddress, o.jupiterOrderKey, "Ordine limit");
         if (!order) {
             // Not in history yet (propagation delay right after creation) — look again next run rather than guess.
             await db.solanaBuyOrder.update({ where: { id: o.id }, data: { lastCheckedAt: now } });

@@ -1,5 +1,5 @@
 import "server-only";
-import { jupiterBucket, trackApiCall } from "@/lib/api-usage";
+import { jupiterBucket, logApiError, trackApiCall } from "@/lib/api-usage";
 import { Connection, VersionedTransaction, Keypair } from "@solana/web3.js";
 import { createPrivateKey, sign as ed25519Sign } from "crypto";
 import bs58 from "bs58";
@@ -23,25 +23,40 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  * multi-page reconcile fires several back to back). Honors Retry-After
  * when present; gives up after 5 tries.
  */
-async function fetchWithRateLimitRetry(url: string, init: RequestInit): Promise<Response> {
+async function fetchWithRateLimitRetry(url: string, init: RequestInit, source?: string): Promise<Response> {
     const bucket = jupiterBucket(url);
-    let res = await fetch(url, init);
-    await trackApiCall("jupiter", bucket, res.status);
+    const send = async () => {
+        let r: Response;
+        try {
+            r = await fetch(url, init);
+        } catch (e) {
+            await trackApiCall("jupiter", bucket, "error");
+            await logApiError({ provider: "jupiter", url, source, status: null, message: e instanceof Error ? e.message : String(e) });
+            throw e;
+        }
+        await trackApiCall("jupiter", bucket, r.status);
+        if (!r.ok) await logApiError({ provider: "jupiter", url, source, status: r.status, message: await r.clone().text().catch(() => "") });
+        return r;
+    };
+    let res = await send();
     for (let attempt = 1; res.status === 429 && attempt <= 5; attempt++) {
         const retryAfter = Number(res.headers.get("retry-after"));
         await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1200 * attempt);
-        res = await fetch(url, init);
-        await trackApiCall("jupiter", bucket, res.status);
+        res = await send();
     }
     return res;
 }
 
-async function jupiterFetch<T>(url: string, init?: RequestInit): Promise<T> {
+async function jupiterFetch<T>(url: string, init?: RequestInit, source?: string): Promise<T> {
     // Read-only calls are retried on a gateway hiccup (5xx, or a plain-text body such as "upstream request timeout"
     // instead of JSON). Writes (POST/PATCH) never are: repeating one could place or execute an order twice.
     const readOnly = !init?.method || init.method.toUpperCase() === "GET";
     for (let attempt = 0; ; attempt++) {
-        const res = await fetchWithRateLimitRetry(url, { ...init, headers: { ...jupiterHeaders(), ...(init?.headers || {}) } });
+        // Creating, cancelling or executing an order changes the lists: forget what was read before (and after) it.
+        const writesOrders = !readOnly && url.includes("/trigger/");
+        if (writesOrders) forgetTriggerOrders();
+        const res = await fetchWithRateLimitRetry(url, { ...init, headers: { ...jupiterHeaders(), ...(init?.headers || {}) } }, source);
+        if (writesOrders) forgetTriggerOrders();
         const text = await res.text();
         let body: unknown = text;
         let isJson = true;
@@ -351,25 +366,67 @@ interface GetTriggerOrdersResponse {
     page: number;
 }
 
+// The DCA, ladder, limit-buy, Eva and GEOD checks often ask for the same lists seconds apart. One answer is shared for
+// a short while, and reads are spaced out, so Jupiter's per-minute limit is hit far less often.
+const ORDERS_TTL_MS = 20_000;
+const ORDERS_GAP_MS = 1_100;
+const ordersCache = new Map<string, { at: number; value: Promise<unknown> }>();
+let ordersQueue: Promise<unknown> = Promise.resolve();
+let lastOrdersReadAt = 0;
+
+function forgetTriggerOrders(): void {
+    ordersCache.clear();
+}
+
+function cached<T>(key: string, fresh: boolean, load: () => Promise<T>): Promise<T> {
+    const hit = ordersCache.get(key);
+    if (!fresh && hit && Date.now() - hit.at < ORDERS_TTL_MS) return hit.value as Promise<T>;
+    const value = load();
+    ordersCache.set(key, { at: Date.now(), value });
+    value.catch(() => {
+        if (ordersCache.get(key)?.value === value) ordersCache.delete(key); // never share a failure
+    });
+    return value;
+}
+
+function readOrdersPage(wallet: string, orderStatus: "active" | "history", page: number, source?: string): Promise<GetTriggerOrdersResponse> {
+    const qs = new URLSearchParams({ user: wallet, orderStatus, page: String(page) });
+    const run = async () => {
+        const wait = lastOrdersReadAt + ORDERS_GAP_MS - Date.now();
+        if (wait > 0) await sleep(wait);
+        lastOrdersReadAt = Date.now();
+        try {
+            return await jupiterFetch<GetTriggerOrdersResponse>(`${JUPITER_API_BASE}/trigger/v1/getTriggerOrders?${qs.toString()}`, undefined, source);
+        } finally {
+            lastOrdersReadAt = Date.now(); // the gap counts from the end, so retries do not eat into it
+        }
+    };
+    const next = ordersQueue.then(run, run);
+    ordersQueue = next.catch(() => undefined);
+    return next;
+}
+
 /**
  * Fetches every currently-active (Open) trigger order for a wallet, across
  * all pages (10 orders/page), in a bounded, small number of requests —
  * used to reconcile ALL open lots against Jupiter in one batched pass
  * instead of one lookup per lot. Keyed by orderKey for O(1) matching.
+ * `fresh` skips the shared copy, for checks made right before or after touching an order.
  */
-export async function getActiveTriggerOrders(wallet: string): Promise<Map<string, TriggerOrder>> {
-    const byKey = new Map<string, TriggerOrder>();
-    let page = 1;
-    let totalPages = 1;
-    do {
-        const qs = new URLSearchParams({ user: wallet, orderStatus: "active", page: String(page) });
-        const res = await jupiterFetch<GetTriggerOrdersResponse>(`${JUPITER_API_BASE}/trigger/v1/getTriggerOrders?${qs.toString()}`);
-        for (const order of res.orders) byKey.set(order.orderKey, order);
-        totalPages = res.totalPages || 1;
-        page++;
-        if (page <= totalPages) await sleep(1100);
-    } while (page <= totalPages);
-    return byKey;
+export async function getActiveTriggerOrders(wallet: string, opts: { source?: string; fresh?: boolean } = {}): Promise<Map<string, TriggerOrder>> {
+    const all = await cached(`active|${wallet}`, opts.fresh === true, async () => {
+        const byKey = new Map<string, TriggerOrder>();
+        let page = 1;
+        let totalPages = 1;
+        do {
+            const res = await readOrdersPage(wallet, "active", page, opts.source);
+            for (const order of res.orders) byKey.set(order.orderKey, order);
+            totalPages = res.totalPages || 1;
+            page++;
+        } while (page <= totalPages);
+        return byKey;
+    });
+    return new Map(all);
 }
 
 /**
@@ -378,17 +435,15 @@ export async function getActiveTriggerOrders(wallet: string): Promise<Map<string
  * actually need their fill/cancel details. NOT meant to be called per
  * lot on every run; see getActiveTriggerOrders for the batched check.
  */
-export async function getHistoricalTriggerOrder(wallet: string, orderKey: string): Promise<TriggerOrder | null> {
+export async function getHistoricalTriggerOrder(wallet: string, orderKey: string, source?: string): Promise<TriggerOrder | null> {
     let page = 1;
     let totalPages = 1;
     do {
-        const qs = new URLSearchParams({ user: wallet, orderStatus: "history", page: String(page) });
-        const res = await jupiterFetch<GetTriggerOrdersResponse>(`${JUPITER_API_BASE}/trigger/v1/getTriggerOrders?${qs.toString()}`);
+        const res = await cached(`history|${wallet}|${page}`, false, () => readOrdersPage(wallet, "history", page, source));
         const found = res.orders.find((o) => o.orderKey === orderKey);
         if (found) return found;
         totalPages = res.totalPages || 1;
         page++;
-        if (page <= totalPages) await sleep(1100);
     } while (page <= totalPages);
     return null;
 }

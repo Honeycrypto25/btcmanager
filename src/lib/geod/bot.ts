@@ -59,10 +59,10 @@ export async function reconcileGeodOrders(settings: PolygonTokenSettings): Promi
     const result = { checked: open.length, filled: 0, cancelled: 0 };
     if (open.length === 0) return result;
     const wallet = (await loadGeodKeypair()).publicKey.toBase58();
-    const active = await getActiveTriggerOrders(wallet);
+    const active = await getActiveTriggerOrders(wallet, { source: "GEOD" });
     for (const lot of open) {
         if (!lot.solanaOrderKey || active.has(lot.solanaOrderKey)) continue;
-        const order = await getHistoricalTriggerOrder(wallet, lot.solanaOrderKey);
+        const order = await getHistoricalTriggerOrder(wallet, lot.solanaOrderKey, "GEOD");
         if (!order) continue; // not in the history yet — try again next time
         if (order.status === "Completed") {
             const trades = order.trades ?? [];

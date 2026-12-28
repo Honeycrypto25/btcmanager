@@ -223,7 +223,7 @@ async function reconcileOpenLots(userId: string, walletAddress: string): Promise
     }
     if (openLots.length === 0) return result;
 
-    const activeOrders = await getActiveTriggerOrders(walletAddress);
+    const activeOrders = await getActiveTriggerOrders(walletAddress, { source: "Eva" });
     const now = new Date();
 
     for (const lot of openLots) {
@@ -237,7 +237,7 @@ async function reconcileOpenLots(userId: string, walletAddress: string): Promise
 
         // No longer active — it must have filled or been cancelled. Only now
         // is an individual (more expensive) history lookup worth doing.
-        const order = await getHistoricalTriggerOrder(walletAddress, lot.jupiterOrderKey);
+        const order = await getHistoricalTriggerOrder(walletAddress, lot.jupiterOrderKey, "Eva");
         if (!order) {
             // Not found anywhere yet (e.g. propagation delay right after creation) — just mark checked, try again next run.
             await db.evaLot.update({ where: { id: lot.id }, data: { lastCheckedAt: now } });
@@ -621,7 +621,7 @@ export async function migrateEvaLotToV2(userId: string, lotId: string): Promise<
     }
 
     // --- pre-flight (nothing on-chain yet) ---
-    const activeV1 = await getActiveTriggerOrders(settings.walletAddress);
+    const activeV1 = await getActiveTriggerOrders(settings.walletAddress, { source: "Eva (migrare)", fresh: true });
     if (!activeV1.has(oldKey)) {
         throw new Error("Ordinul nu mai e activ pe Jupiter V1 (probabil s-a executat sau anulat). Apasă „Verifică acum” și reîncearcă.");
     }
