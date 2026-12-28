@@ -2,7 +2,7 @@ import "server-only";
 import { Connection } from "@solana/web3.js";
 import { db } from "@/lib/db";
 import type { PolygonTokenSettings, PolygonTokenLot } from "@prisma/client";
-import { createTriggerBuyOrder, executeSwap, getActiveTriggerOrders, getHistoricalTriggerOrder, getSwapQuote, getTokenPriceUsd } from "@/lib/solana/jupiter";
+import { createTriggerBuyOrder, executeSwap, getActiveTriggerOrders, getHistoricalTriggerOrder, getSwapQuote, getTokenPriceUsd, SwapExpiredError } from "@/lib/solana/jupiter";
 import { getRpcUrl, getSplTokenBalance, getUsdcBalance } from "@/lib/solana/wallet";
 import { USDC_DECIMALS, USDC_MINT } from "@/lib/solana/constants";
 import { prepareLendDeposit, sendPreparedDeposit } from "@/lib/solana/lend-deposit";
@@ -176,15 +176,21 @@ async function depositCbbtc(depositId: string): Promise<void> {
 const isSlippageError = (e: unknown) => /"Custom":"?6001\b|custom program error: 0x1771\b/.test(e instanceof Error ? e.message : String(e));
 const SELL_ATTEMPTS = 3;
 
-/** Sells GEOD for USDC within the bot's slippage limit, with a fresh quote for each attempt. */
+/**
+ * Sells GEOD for USDC within the bot's slippage limit, with a fresh quote for each attempt. Retried when the price moved
+ * past the limit, and once when the transaction expired without reaching the chain (nothing was sold, so no double sale).
+ */
 async function sellGeod(tokens: number, slippageBps: number, keypair: Parameters<typeof executeSwap>[1]) {
+    let expired = 0;
     for (let attempt = 1; ; attempt++) {
         const quote = await getSwapQuote({ inputMint: GEOD_MINT, outputMint: USDC_MINT, amount: units(tokens, GEOD_SOL_DECIMALS), slippageBps });
         try {
             const { signature } = await executeSwap(quote, keypair, { fixedSlippage: true });
             return { quote, signature };
         } catch (err) {
-            if (attempt >= SELL_ATTEMPTS || !isSlippageError(err)) throw err;
+            // One retry only for an expiry: each one takes about a minute and the run has a time limit.
+            const retry = err instanceof SwapExpiredError ? ++expired <= 1 : isSlippageError(err);
+            if (attempt >= SELL_ATTEMPTS || !retry) throw err;
         }
     }
 }
@@ -259,7 +265,10 @@ export async function runGeodSolana(settings: PolygonTokenSettings, opts: { forc
         return r;
     } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        await db.polygonTokenSettings.update({ where: { id: settings.id }, data: { lastRunStatus: "error", lastRunError: message } });
+        // A failed sale puts lastRunAt back, so the date on the page is the last good run: say when this attempt was.
+        const when = new Date().toISOString();
+        const stamped = `Încercarea din ${when.slice(8, 10)}.${when.slice(5, 7)}, ${when.slice(11, 16)} UTC: ${message}`;
+        await db.polygonTokenSettings.update({ where: { id: settings.id }, data: { lastRunStatus: "error", lastRunError: stamped } });
         return { action: "error", reason: message };
     }
 }
