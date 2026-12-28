@@ -1212,7 +1212,7 @@ export default function MiningSplit({
                 </div>
             )}
 
-            {data.addresses.length > 0 && <LastBlocks addresses={data.addresses.flatMap((x) => x.addresses)} ths={data.addresses.reduce((s, x) => s + x.ths, 0)} found={data.found ?? []} />}
+            {data.addresses.length > 0 && <LastBlocks addresses={data.addresses.flatMap((x) => x.addresses)} ths={data.addresses.reduce((s, x) => s + x.ths, 0)} hist={addrHist[data.addresses[0].address]} found={data.found ?? []} />}
         </section>
     );
 }

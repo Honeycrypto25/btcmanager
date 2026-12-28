@@ -1,8 +1,11 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { BLOCK_SECONDS, chance, oneIn, tickets } from "@/lib/mining/odds";
+import { LineChart } from "lucide-react";
+import { BLOCK_SECONDS, chance, compact, oneIn, tickets } from "@/lib/mining/odds";
 import type { FoundBlock } from "@/lib/mining/split";
+import type { AddrHist } from "./MiningCharts";
+import OddsHistory, { type Metric } from "./OddsHistory";
 
 interface Block {
     id: string;
@@ -19,11 +22,6 @@ const ago = (t: number, now: number) => {
     const m = Math.max(0, Math.round((now / 1000 - t) / 60));
     return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`;
 };
-const UNITS: [number, string][] = [[1e18, "quintillion"], [1e15, "quadrillion"], [1e12, "trillion"], [1e9, "billion"]];
-const words = (n: number) => {
-    const [size, name] = UNITS.find(([u]) => n >= u) ?? [1, ""];
-    return `${(n / size).toLocaleString("en-US", { maximumFractionDigits: 1 })} ${name}`.trim();
-};
 const took = (s: number) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`);
 const big = (n: number) => `${(n / 1e12).toFixed(2)}T`;
 
@@ -31,34 +29,45 @@ const ORANGE = "#f7931a";
 const POOL_COLORS: Record<string, string> = { "Foundry USA": "#38bdf8", AntPool: "#34d399", F2Pool: "#a78bfa", ViaBTC: "#f472b6", SpiderPool: "#facc15", SECPOOL: "#fb7185" };
 const poolColor = (b: Block) => POOL_COLORS[b.extras?.pool?.name ?? ""] ?? "#94a3b8";
 
-/** Our lottery tickets for one block, at the hashrate the miners have now. `seconds` is how long the block took (null when the miners' clocks disagree). */
-function Odds({ ths, seconds, difficulty }: { ths: number; seconds: number | null; difficulty: number }) {
+/** Our lottery tickets for one block, at the hashrate the miners have now. `seconds` is how long the block took (null when the miners' clocks disagree). A tap on a number opens its history. */
+function Odds({ ths, seconds, difficulty, hist }: { ths: number; seconds: number | null; difficulty: number; hist: AddrHist | undefined }) {
+    const [metric, setMetric] = useState<Metric | null>(null);
     if (!(ths > 0)) return <p className="mt-3 text-sm text-muted">No miner is online now, so there are no tickets to count.</p>;
     const s = seconds ?? BLOCK_SECONDS;
-    const tiles = [
-        { label: "Our tickets", value: words(tickets(ths, s)), note: seconds === null ? "in an average 10 min block" : `this block took ${took(s)}` },
-        { label: "Chance at this block", value: oneIn(chance(ths, s, difficulty)), note: `average block: ${oneIn(chance(ths, BLOCK_SECONDS, difficulty))}` },
-        { label: "Chance per day", value: oneIn(chance(ths, 86_400, difficulty)), note: "about 144 blocks" },
-        { label: "Chance per year", value: oneIn(chance(ths, 31_536_000, difficulty)), note: "about 52,560 blocks" },
+    const tiles: { id: Metric; label: string; value: string; note: string }[] = [
+        { id: "tickets", label: "Our tickets", value: compact(tickets(ths, s)), note: seconds === null ? "in an average 10 min block" : `this block took ${took(s)}` },
+        { id: "block", label: "Chance at this block", value: oneIn(chance(ths, s, difficulty)), note: `average block: ${oneIn(chance(ths, BLOCK_SECONDS, difficulty))}` },
+        { id: "day", label: "Chance per day", value: oneIn(chance(ths, 86_400, difficulty)), note: "about 144 blocks" },
+        { id: "year", label: "Chance per year", value: oneIn(chance(ths, 31_536_000, difficulty)), note: "about 52,560 blocks" },
     ];
     return (
         <>
-            <dl className="mt-3 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 lg:grid-cols-4">
+            <div className="mt-3 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 lg:grid-cols-4">
                 {tiles.map((t) => (
-                    <div key={t.label} className="rounded-xl border border-border bg-surface px-3 py-2.5">
-                        <dt className="text-xs text-muted">{t.label}</dt>
-                        <dd className="mt-0.5 font-mono text-sm font-semibold text-foreground">{t.value}</dd>
-                        <dd className="mt-0.5 text-[11px] text-muted">{t.note}</dd>
-                    </div>
+                    <button
+                        key={t.id}
+                        type="button"
+                        aria-expanded={metric === t.id}
+                        onClick={() => setMetric(metric === t.id ? null : t.id)}
+                        className={`rounded-xl border px-3 py-2.5 text-left transition ${metric === t.id ? "border-primary bg-primary/10" : "border-border bg-surface hover:border-border-strong"}`}
+                    >
+                        <span className="flex items-start justify-between gap-1 text-xs text-muted">
+                            {t.label}
+                            <LineChart aria-hidden className="mt-0.5 h-3 w-3 shrink-0" />
+                        </span>
+                        <span className="mt-0.5 block font-mono text-sm font-semibold text-foreground">{t.value}</span>
+                        <span className="mt-0.5 block text-[11px] text-muted">{t.note}</span>
+                    </button>
                 ))}
-            </dl>
-            <p className="mt-2 text-xs text-muted">One ticket is one hash. Calculated at our hashrate now, {ths.toFixed(2)} TH/s.</p>
+            </div>
+            {metric && <OddsHistory metric={metric} hist={hist} difficulty={difficulty} />}
+            <p className="mt-2 text-xs text-muted">One ticket is one hash. Calculated at our hashrate now, {ths.toFixed(2)} TH/s. Tap a number to see its history.</p>
         </>
     );
 }
 
 /** The last 20 Bitcoin blocks, the newest one large: was any of them paid to one of the miners' reward addresses? A tap on a block opens its details and our odds. Refreshes every minute while the tab is visible. */
-export default function LastBlocks({ addresses, ths, found }: { addresses: string[]; ths: number; found: FoundBlock[] }) {
+export default function LastBlocks({ addresses, ths, hist, found }: { addresses: string[]; ths: number; hist: AddrHist | undefined; found: FoundBlock[] }) {
     const [loaded, setBlocks] = useState<Block[] | null>(null);
     const [now, setNow] = useState(0);
     const [error, setError] = useState(false);
@@ -165,7 +174,7 @@ export default function LastBlocks({ addresses, ths, found }: { addresses: strin
                                                     View block ↗
                                                 </a>
                                             </div>
-                                            <Odds ths={ths} seconds={secondsOf(i)} difficulty={b.difficulty} />
+                                            <Odds ths={ths} seconds={secondsOf(i)} difficulty={b.difficulty} hist={hist} />
                                         </div>
                                     )}
                                 </React.Fragment>
