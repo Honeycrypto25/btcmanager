@@ -1005,7 +1005,7 @@ export default function MiningSplit({
                                             tabIndex={0}
                                             aria-expanded={openKeys.has(w.key)}
                                             aria-label={`${w.name}: ${openKeys.has(w.key) ? "hide" : "show"} statistics`}
-                                            className="flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-2.5"
+                                            className="flex cursor-pointer flex-wrap items-center gap-x-3 gap-y-2.5 lg:gap-x-5"
                                             onClick={() => toggleOpen(w.key)}
                                             onKeyDown={(e) => {
                                                 if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
@@ -1018,17 +1018,17 @@ export default function MiningSplit({
                                                 <path d="M4 2l4 4-4 4" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
                                             </svg>
                                             <span className={`h-[9px] w-[9px] shrink-0 rounded-full ${w.ths >= 0.005 ? "bg-accent ms-dot-on" : "bg-faint"}`} />
-                                            <div className="flex min-w-[9.5rem] items-center gap-2.5">
+                                            <div className="flex min-w-[9.5rem] flex-1 flex-wrap items-center gap-x-2.5 gap-y-1 lg:flex-none lg:flex-nowrap">
                                                 <b className="text-sm font-semibold text-foreground">{w.name}</b>
                                                 <span className="rounded-full border border-border px-2 text-[11px] text-muted">{POOL_LABEL[w.pool] ?? w.pool}</span>
                                                 {a.addresses.length > 1 && <span className="font-mono text-[11px] text-muted">…{w.key.split(":")[1].slice(-6)}</span>}
                                             </div>
                                             {w.best ? (
-                                                <span className="text-xs text-muted" title="Highest share difficulty this miner has ever reached">
+                                                <span className="order-2 text-xs text-muted lg:order-none" title="Highest share difficulty this miner has ever reached">
                                                     Best ever <b className="font-mono font-semibold text-[#f7931a]">{fmtDiff(w.best)}</b>
                                                 </span>
                                             ) : null}
-                                            <div className="min-w-[11rem] flex-1">
+                                            <div className="order-1 w-full lg:order-none lg:w-auto lg:min-w-[11rem] lg:flex-1">
                                                 <div className="mb-1.5 flex justify-between text-xs text-muted">
                                                     <span>Now</span>
                                                     <b className="font-mono font-medium text-foreground">
@@ -1039,40 +1039,44 @@ export default function MiningSplit({
                                                     <div className="h-full rounded-full transition-[width] duration-[900ms] ease-out" style={{ width: ready ? `${(w.ths / maxThs) * 100}%` : "0%", background: "linear-gradient(90deg,#9a7430,#d6a24c)", boxShadow: "0 0 12px #d6a24c" }} />
                                                 </div>
                                             </div>
-                                            <div className="text-xs text-muted">
+                                            <div className="order-3 ml-auto text-xs text-muted lg:order-none lg:ml-0">
                                                 Work{" "}
                                                 <b className="font-mono font-medium text-foreground">
                                                     <Num value={w.work} fmt={fmtWork} />
                                                 </b>{" "}
                                                 TH/s·h
                                             </div>
-                                            <div className="flex flex-wrap items-center gap-1.5">
-                                                {w.owners.length === 0 ? (
-                                                    <span className="rounded-full border border-dashed border-primary-strong/50 px-2.5 py-0.5 text-xs text-primary-strong">Not set</span>
-                                                ) : (
-                                                    w.owners.map((o) => (
-                                                        <span
-                                                            key={o.person}
-                                                            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs"
-                                                            style={{ color: col(o.person), background: `color-mix(in srgb, ${col(o.person)} 14%, transparent)`, borderColor: `color-mix(in srgb, ${col(o.person)} 28%, transparent)` }}
-                                                        >
-                                                            {o.person} <b>{o.percent}%</b>
-                                                        </span>
-                                                    ))
+                                            {/* Below lg: owners and Edit share the last row. From lg up the wrapper disappears and they sit in the single row. */}
+                                            <div className="order-4 flex w-full items-center justify-between gap-2 lg:contents">
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    {w.owners.length === 0 ? (
+                                                        <span className="rounded-full border border-dashed border-primary-strong/50 px-2.5 py-0.5 text-xs text-primary-strong">Not set</span>
+                                                    ) : (
+                                                        w.owners.map((o) => (
+                                                            <span
+                                                                key={o.person}
+                                                                className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs"
+                                                                style={{ color: col(o.person), background: `color-mix(in srgb, ${col(o.person)} 14%, transparent)`, borderColor: `color-mix(in srgb, ${col(o.person)} 28%, transparent)` }}
+                                                            >
+                                                                {o.person} <b>{o.percent}%</b>
+                                                            </span>
+                                                        ))
+                                                    )}
+                                                </div>
+                                                {canEdit && draft?.key !== w.key && (
+                                                    <Button
+                                                        variant="ghost"
+                                                        size="sm"
+                                                        className="-my-1.5 -mr-3 shrink-0 lg:my-0 lg:mr-0"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            setDraft({ key: w.key, rows: w.owners.length ? w.owners.map((o) => ({ person: o.person, percent: String(o.percent) })) : [{ person: "", percent: "100" }] });
+                                                        }}
+                                                    >
+                                                        Edit
+                                                    </Button>
                                                 )}
                                             </div>
-                                            {canEdit && draft?.key !== w.key && (
-                                                <Button
-                                                    variant="ghost"
-                                                    size="sm"
-                                                    onClick={(e) => {
-                                                        e.stopPropagation();
-                                                        setDraft({ key: w.key, rows: w.owners.length ? w.owners.map((o) => ({ person: o.person, percent: String(o.percent) })) : [{ person: "", percent: "100" }] });
-                                                    }}
-                                                >
-                                                    Edit
-                                                </Button>
-                                            )}
                                         </div>
                                         {draft?.key === w.key && (
                                             <div className="ms-rise mt-3 space-y-1.5 border-t border-border pt-3">
