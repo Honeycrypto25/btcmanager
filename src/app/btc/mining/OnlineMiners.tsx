@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { chance, oneIn } from "@/lib/mining/odds";
 import type { AddressView, FoundBlock } from "@/lib/mining/split";
 
 /** The top of the Mining page: only the miners that are online now, their odds of finding a block and their history. */
@@ -35,8 +36,6 @@ const PERIODS = [
     { label: "5 years", s: 157_680_000 },
 ];
 
-const chance = (ths: number, seconds: number, difficulty: number) => -Math.expm1((-ths * 1e12 * seconds) / (difficulty * 4294967296));
-const oneIn = (p: number) => (p > 0 ? `1 in ${Math.round(1 / p).toLocaleString("en-US")}` : "–");
 const short = (d: number) => {
     const u = ["", "K", "M", "G", "T", "P"];
     let i = 0;

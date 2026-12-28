@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import { BLOCK_SECONDS, chance, oneIn, tickets } from "@/lib/mining/odds";
 import type { FoundBlock } from "@/lib/mining/split";
 
 interface Block {
@@ -18,15 +19,47 @@ const ago = (t: number, now: number) => {
     const m = Math.max(0, Math.round((now / 1000 - t) / 60));
     return m < 60 ? `${m} min ago` : `${Math.floor(m / 60)}h ${m % 60}m ago`;
 };
+const UNITS: [number, string][] = [[1e18, "quintillion"], [1e15, "quadrillion"], [1e12, "trillion"], [1e9, "billion"]];
+const words = (n: number) => {
+    const [size, name] = UNITS.find(([u]) => n >= u) ?? [1, ""];
+    return `${(n / size).toLocaleString("en-US", { maximumFractionDigits: 1 })} ${name}`.trim();
+};
+const took = (s: number) => (s < 60 ? `${s} s` : `${Math.floor(s / 60)} min ${s % 60} s`);
 const big = (n: number) => `${(n / 1e12).toFixed(2)}T`;
 
 const ORANGE = "#f7931a";
 const POOL_COLORS: Record<string, string> = { "Foundry USA": "#38bdf8", AntPool: "#34d399", F2Pool: "#a78bfa", ViaBTC: "#f472b6", SpiderPool: "#facc15", SECPOOL: "#fb7185" };
 const poolColor = (b: Block) => POOL_COLORS[b.extras?.pool?.name ?? ""] ?? "#94a3b8";
 
-/** The last 20 Bitcoin blocks: was any of them paid to one of the miners' reward addresses? Refreshes every minute while the tab is visible. */
-export default function LastBlocks({ addresses, found }: { addresses: string[]; found: FoundBlock[] }) {
-    const [blocks, setBlocks] = useState<Block[] | null>(null);
+/** Our lottery tickets for one block, at the hashrate the miners have now. `seconds` is how long the block took (null when the miners' clocks disagree). */
+function Odds({ ths, seconds, difficulty }: { ths: number; seconds: number | null; difficulty: number }) {
+    if (!(ths > 0)) return <p className="mt-3 text-sm text-muted">No miner is online now, so there are no tickets to count.</p>;
+    const s = seconds ?? BLOCK_SECONDS;
+    const tiles = [
+        { label: "Our tickets", value: words(tickets(ths, s)), note: seconds === null ? "in an average 10 min block" : `this block took ${took(s)}` },
+        { label: "Chance at this block", value: oneIn(chance(ths, s, difficulty)), note: `average block: ${oneIn(chance(ths, BLOCK_SECONDS, difficulty))}` },
+        { label: "Chance per day", value: oneIn(chance(ths, 86_400, difficulty)), note: "about 144 blocks" },
+        { label: "Chance per year", value: oneIn(chance(ths, 31_536_000, difficulty)), note: "about 52,560 blocks" },
+    ];
+    return (
+        <>
+            <dl className="mt-3 grid grid-cols-1 gap-2 min-[360px]:grid-cols-2 lg:grid-cols-4">
+                {tiles.map((t) => (
+                    <div key={t.label} className="rounded-xl border border-border bg-surface px-3 py-2.5">
+                        <dt className="text-xs text-muted">{t.label}</dt>
+                        <dd className="mt-0.5 font-mono text-sm font-semibold text-foreground">{t.value}</dd>
+                        <dd className="mt-0.5 text-[11px] text-muted">{t.note}</dd>
+                    </div>
+                ))}
+            </dl>
+            <p className="mt-2 text-xs text-muted">One ticket is one hash. Calculated at our hashrate now, {ths.toFixed(2)} TH/s.</p>
+        </>
+    );
+}
+
+/** The last 20 Bitcoin blocks, the newest one large: was any of them paid to one of the miners' reward addresses? A tap on a block opens its details and our odds. Refreshes every minute while the tab is visible. */
+export default function LastBlocks({ addresses, ths, found }: { addresses: string[]; ths: number; found: FoundBlock[] }) {
+    const [loaded, setBlocks] = useState<Block[] | null>(null);
     const [now, setNow] = useState(0);
     const [error, setError] = useState(false);
     const [selected, setSelected] = useState<string | null>(null);
@@ -36,9 +69,9 @@ export default function LastBlocks({ addresses, found }: { addresses: string[]; 
         const load = async () => {
             try {
                 const first = (await (await fetch(API, { cache: "no-store" })).json()) as Block[];
-                const rest = first.length < COUNT ? ((await (await fetch(`${API}/${first[first.length - 1].height - 1}`, { cache: "no-store" })).json()) as Block[]) : [];
+                const rest = first.length <= COUNT ? ((await (await fetch(`${API}/${first[first.length - 1].height - 1}`, { cache: "no-store" })).json()) as Block[]) : [];
                 if (stopped) return;
-                setBlocks([...first, ...rest].slice(0, COUNT));
+                setBlocks([...first, ...rest].slice(0, COUNT + 1)); // one more than shown: it tells how long the oldest one took
                 setNow(Date.now());
                 setError(false);
             } catch {
@@ -62,9 +95,14 @@ export default function LastBlocks({ addresses, found }: { addresses: string[]; 
         };
     }, []);
 
+    const blocks = loaded?.slice(0, COUNT);
     const mine = (b: Block) => [b.extras?.coinbaseAddress, ...(b.extras?.coinbaseAddresses ?? [])].some((a) => !!a && addresses.includes(a));
     const wins = blocks?.filter(mine).length ?? 0;
-    const open = blocks?.find((b) => b.id === selected) ?? blocks?.[0];
+    /** Seconds since the block before it, or null when the timestamps (set by each miner) run backwards. */
+    const secondsOf = (i: number) => {
+        const s = loaded?.[i + 1] ? loaded[i].timestamp - loaded[i + 1].timestamp : 0;
+        return s > 0 ? s : null;
+    };
 
     return (
         <section>
@@ -81,51 +119,59 @@ export default function LastBlocks({ addresses, found }: { addresses: string[]; 
                 {!blocks ? (
                     <p className="mt-4 text-sm text-muted">{error ? "mempool.space did not answer — trying again in a minute." : "Loading blocks…"}</p>
                 ) : (
-                    <>
-                        <div className="stagger mt-4 grid grid-cols-3 gap-2.5 sm:grid-cols-4 lg:grid-cols-7">
-                            {blocks.map((b) => {
-                                const won = mine(b);
-                                const active = open?.id === b.id;
-                                return (
+                    // dense: the open details take a full row and the blocks after them fill the row above
+                    <div className="stagger mt-4 grid grid-flow-row-dense grid-cols-4 gap-2 sm:grid-cols-6 lg:grid-cols-10">
+                        {blocks.map((b, i) => {
+                            const won = mine(b);
+                            const active = selected === b.id;
+                            const latest = i === 0;
+                            const pool = b.extras?.pool?.name ?? "unknown";
+                            return (
+                                <React.Fragment key={b.id}>
                                     <button
-                                        key={b.id}
                                         type="button"
-                                        onClick={() => setSelected(b.id)}
-                                        aria-pressed={active}
-                                        title={`Block ${b.height} · ${b.extras?.pool?.name ?? "unknown"}`}
+                                        onClick={() => setSelected(active ? null : b.id)}
+                                        aria-expanded={active}
+                                        aria-controls={active ? `block-${b.id}` : undefined}
+                                        title={`Block ${b.height} · ${pool}`}
                                         style={{ borderTop: `3px solid ${won ? ORANGE : poolColor(b)}`, background: active ? `${poolColor(b)}26` : undefined }}
-                                        className={`rounded-xl border px-2 py-4 text-center transition hover:-translate-y-0.5 ${won ? "border-primary bg-primary/20" : active ? "border-border-strong" : "border-border bg-background/50 hover:border-border-strong"}`}
+                                        className={`min-w-0 rounded-xl border text-center transition hover:-translate-y-0.5 ${latest ? "col-span-full px-4 py-6" : "px-1 py-2.5"} ${won ? "border-primary bg-primary/20" : active ? "border-border-strong" : "border-border bg-background/50 hover:border-border-strong"}`}
                                     >
-                                        <span className={`block text-2xl leading-none ${won ? "" : "text-red-400"}`}>{won ? "🏆" : "✕"}</span>
-                                        <span className="mt-2 block font-mono text-sm" style={{ color: ORANGE }}>{b.height}</span>
-                                        <span className="mt-1 block break-words text-[13px] font-semibold leading-tight" style={{ color: poolColor(b) }}>{b.extras?.pool?.name ?? "unknown"}</span>
+                                        {latest && <span className="mb-3 block text-xs text-muted">Latest block · {ago(b.timestamp, now)}</span>}
+                                        <span className={`block leading-none ${latest ? "text-4xl" : "text-base"} ${won ? "" : "text-red-400"}`}>{won ? "🏆" : "✕"}</span>
+                                        <span className={`block font-mono ${latest ? "mt-3 text-2xl font-semibold" : "mt-1.5 text-xs"}`} style={{ color: ORANGE }}>{b.height}</span>
+                                        <span className={`mt-1 block break-words font-semibold leading-tight ${latest ? "text-base" : "text-[11px]"}`} style={{ color: poolColor(b) }}>{pool}</span>
+                                        {latest && !active && <span className="mt-3 block text-xs text-muted">Tap a block to see our odds</span>}
                                     </button>
-                                );
-                            })}
-                        </div>
-                        {open && (
-                            <div key={open.id} className="rise mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-border bg-background/50 px-4 py-3 text-sm">
-                                <span className={`font-semibold ${mine(open) ? "text-primary-strong" : "text-muted"}`}>{mine(open) ? "WE WON" : "Not ours"}</span>
-                                <span className="font-mono text-foreground">#{open.height}</span>
-                                <span className="text-muted">{ago(open.timestamp, now)}</span>
-                                <span className="text-muted">
-                                    Found by <span style={{ color: poolColor(open) }}>{open.extras?.pool?.name ?? "unknown"}</span>
-                                </span>
-                                {open.extras?.reward ? (
-                                    <span className="text-muted">
-                                        Reward <span className="font-mono text-foreground">{(open.extras.reward / 1e8).toFixed(4)} BTC</span>
-                                    </span>
-                                ) : null}
-                                <span className="text-muted">
-                                    Difficulty needed <span className="font-mono text-foreground">{big(open.difficulty)}</span>
-                                </span>
-                                <span className="text-muted">{open.tx_count.toLocaleString("en-US")} transactions</span>
-                                <a className="ml-auto text-primary underline" href={`https://mempool.space/block/${open.id}`} target="_blank" rel="noreferrer">
-                                    View block ↗
-                                </a>
-                            </div>
-                        )}
-                    </>
+                                    {active && (
+                                        <div id={`block-${b.id}`} className="col-span-full rounded-xl border border-border bg-background/50 px-4 py-3 text-sm">
+                                            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+                                                <span className={`font-semibold ${won ? "text-primary-strong" : "text-muted"}`}>{won ? "WE WON" : "Not ours"}</span>
+                                                <span className="font-mono text-foreground">#{b.height}</span>
+                                                <span className="text-muted">{ago(b.timestamp, now)}</span>
+                                                <span className="text-muted">
+                                                    Found by <span style={{ color: poolColor(b) }}>{pool}</span>
+                                                </span>
+                                                {b.extras?.reward ? (
+                                                    <span className="text-muted">
+                                                        Reward <span className="font-mono text-foreground">{(b.extras.reward / 1e8).toFixed(4)} BTC</span>
+                                                    </span>
+                                                ) : null}
+                                                <span className="text-muted">
+                                                    Difficulty needed <span className="font-mono text-foreground">{big(b.difficulty)}</span>
+                                                </span>
+                                                <span className="text-muted">{b.tx_count.toLocaleString("en-US")} transactions</span>
+                                                <a className="text-primary underline sm:ml-auto" href={`https://mempool.space/block/${b.id}`} target="_blank" rel="noreferrer">
+                                                    View block ↗
+                                                </a>
+                                            </div>
+                                            <Odds ths={ths} seconds={secondsOf(i)} difficulty={b.difficulty} />
+                                        </div>
+                                    )}
+                                </React.Fragment>
+                            );
+                        })}
+                    </div>
                 )}
 
                 {found.length > 0 && (
