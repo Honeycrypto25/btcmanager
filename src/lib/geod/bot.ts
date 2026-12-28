@@ -81,6 +81,22 @@ export async function reconcileGeodOrders(settings: PolygonTokenSettings): Promi
     return result;
 }
 
+/** Buys cbBTC with exactly 1% slippage allowed, retried the same way as the GEOD sale (a failed swap buys nothing). */
+async function buyCbbtc(usdc: number, keypair: Parameters<typeof executeSwap>[1]) {
+    let expired = 0;
+    for (let attempt = 1; ; attempt++) {
+        const quote = await getSwapQuote({ inputMint: USDC_MINT, outputMint: CBBTC_MINT, amount: units(usdc, USDC_DECIMALS), slippageBps: 100 });
+        try {
+            const { signature } = await executeSwap(quote, keypair, { fixedSlippage: true });
+            return { quote, signature };
+        } catch (err) {
+            const slipped = /"Custom":"?6001\b|custom program error: 0x1771\b/.test(err instanceof Error ? err.message : String(err));
+            const retry = err instanceof SwapExpiredError ? ++expired <= 1 : slipped;
+            if (attempt >= 3 || !retry) throw err;
+        }
+    }
+}
+
 /**
  * Turns the profit of Solana cycles into cbBTC and deposits it into the lend position, once it adds up to $1 or
  * more. The profit is free USDC as soon as the GEOD is sold (the buy-back order only locks the rest), so it is
@@ -124,8 +140,7 @@ export async function convertGeodProfit(userId: string): Promise<string> {
 
     try {
         const before = await getSplTokenBalance(wallet, CBBTC_MINT);
-        const quote = await getSwapQuote({ inputMint: USDC_MINT, outputMint: CBBTC_MINT, amount: units(profit, USDC_DECIMALS), slippageBps: 100 });
-        const { signature } = await executeSwap(quote, keypair);
+        const { quote, signature } = await buyCbbtc(profit, keypair);
         const after = await getSplTokenBalance(wallet, CBBTC_MINT).catch(() => before);
         const received = after - before > 0 ? after - before : Number(quote.outAmount) / 10 ** CBBTC_DECIMALS;
         const cbbtc = Math.floor(received * 10 ** CBBTC_DECIMALS + 1e-6) / 10 ** CBBTC_DECIMALS;
