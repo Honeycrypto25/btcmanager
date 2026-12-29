@@ -369,7 +369,7 @@ interface GetTriggerOrdersResponse {
 // The DCA, ladder, limit-buy, Eva and GEOD checks often ask for the same lists seconds apart. One answer is shared for
 // a short while, and reads are spaced out, so Jupiter's per-minute limit is hit far less often.
 const ORDERS_TTL_MS = 20_000;
-const ORDERS_GAP_MS = 1_100;
+const ORDERS_GAP_MS = 1_500;
 const ordersCache = new Map<string, { at: number; value: Promise<unknown> }>();
 let ordersQueue: Promise<unknown> = Promise.resolve();
 let lastOrdersReadAt = 0;
