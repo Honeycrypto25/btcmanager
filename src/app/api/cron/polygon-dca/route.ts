@@ -7,6 +7,7 @@ import { runPolygonReverseDcaForAllSettings } from "@/lib/polygon/reverse-dca";
 import { runPolygonSweepForUser } from "@/lib/polygon/sweep";
 import { expirePageCache } from "@/lib/page-cache";
 import { recordGeodSnapshot } from "@/lib/geod/snapshots";
+import { syncGeodReceipts } from "@/lib/geod/receipts";
 
 /**
  * Runs once a day (see vercel.json) — same Hobby-plan constraint as the
@@ -42,6 +43,7 @@ export async function GET(req: NextRequest) {
     // one GEOD balance point a day, after the bot's run
     for (const s of await db.polygonTokenSettings.findMany({ where: { tokenSymbol: "GEOD", chain: "solana" } })) {
         await recordGeodSnapshot(s.userId).catch((err) => console.error("GEOD snapshot failed", err));
+        await syncGeodReceipts(s.userId).catch((err) => console.error("GEOD receipts failed", err));
     }
 
     expirePageCache(); // new bot/sync data → cached pages rebuild on their next view

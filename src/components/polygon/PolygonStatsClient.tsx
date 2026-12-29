@@ -11,6 +11,8 @@ import { Compare30Card, split30 } from "@/components/ui/Compare30Card";
 import { AmountAdviceCard } from "@/components/ui/AmountAdviceCard";
 import type { PolygonTokenFuel } from "@/app/actions/polygon";
 import { GeodHistoryChart } from "@/components/polygon/GeodHistoryChart";
+import { GeodReceiptsTable } from "@/components/polygon/GeodReceiptsTable";
+import { GEOD_RECEIPTS_SINCE, type GeodReceiptRow } from "@/lib/geod/receipts-math";
 import type { GeodSnapshot } from "@/lib/geod/snapshots";
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
@@ -105,6 +107,7 @@ interface Props {
     uptimes?: BotUptimeDTO[];
     /** One GEOD balance point a day (GEOD page only, once the bot is on Solana). */
     geodHistory?: GeodSnapshot[] | null;
+    geodReceipts?: GeodReceiptRow[];
     fuel?: { tokens: PolygonTokenFuel[]; errors?: string[]; gas: { nativeBalance: number; nativePriceUsd: number } | { error: string } | null } | null;
     tokenSettings: TokenSettingsDTO[];
     lots: LotDTO[];
@@ -222,7 +225,7 @@ function Pager({
     );
 }
 
-export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: allLots, sweeps, currentPrices, uptimes = [], fuel = null, geodHistory = null }: Props) {
+export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: allLots, sweeps, currentPrices, uptimes = [], fuel = null, geodHistory = null, geodReceipts = [] }: Props) {
     const [showHistory, setShowHistory] = useState(false);
     const isAdmin = useIsAdmin();
     const [now] = useState(() => Date.now()); // fixed at mount — keeps render pure
@@ -645,6 +648,7 @@ export function PolygonStatsClient({ tokenKey, tokenName, tokenSettings, lots: a
                                 <div className="h-full flex-1 bg-amber-400/70" style={{ display: total > 0 ? undefined : "none" }} />
                             </div>
                             {showHistory && geodHistory && <GeodHistoryChart history={geodHistory} />}
+                            {showHistory && geodHistory && <GeodReceiptsTable receipts={geodReceipts} priceUsd={geodHistory.at(-1)?.priceUsd ?? null} today={geodHistory.at(-1)?.day ?? GEOD_RECEIPTS_SINCE} />}
                         </div>
                     );
                 })}

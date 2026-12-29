@@ -2189,3 +2189,15 @@ model GeodBalanceSnapshot {
 
   @@unique([userId, day])
 }
+
+// Every transaction that touched the GEOD account of the bot wallet; kind "reward" = GEOD that came from outside.
+model GeodReceipt {
+  signature String   @id
+  userId    String
+  at        DateTime
+  amount    Float // change of the wallet's GEOD (negative = sent out)
+  sender    String?
+  kind      String // "reward" | "order" | "bridge" | "own" | "out"
+
+  @@index([userId, kind, at])
+}

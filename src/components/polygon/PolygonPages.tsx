@@ -1,4 +1,6 @@
 import { getGeodSnapshots, recordGeodSnapshot, type GeodSnapshot } from "@/lib/geod/snapshots";
+import { getGeodReceipts, syncGeodReceipts } from "@/lib/geod/receipts";
+import type { GeodReceiptRow } from "@/lib/geod/receipts-math";
 import { requireSectionAccess } from "@/lib/permissions";
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { cachedPageData, sessionUserId } from "@/lib/page-cache";
@@ -106,9 +108,12 @@ export async function PolygonStatsPage({ tokenKey }: { tokenKey: PolygonTokenKey
     const fuel = fuelAll ? { tokens: fuelAll.tokens.filter((t) => ids.has(t.settingsId)), errors: isAdmin ? fuelAll.errors : [], gas: isAdmin ? fuelAll.gas : null } : null;
     // Opening the page also refreshes today's point of the GEOD evolution chart (not cached, never blocks the page).
     let geodHistory: GeodSnapshot[] | null = null;
+    let geodReceipts: GeodReceiptRow[] = [];
     if (tokenKey === "geod" && user?.id && tokenSettings.some((s) => s.chain === "solana")) {
         await recordGeodSnapshot(user.id).catch((e) => console.error("GEOD snapshot failed", e));
         geodHistory = await getGeodSnapshots(user.id).catch(() => []);
+        await syncGeodReceipts(user.id).catch((e) => console.error("GEOD receipts failed", e));
+        geodReceipts = await getGeodReceipts(user.id).catch(() => []);
     }
 
     return (
@@ -124,6 +129,7 @@ export async function PolygonStatsPage({ tokenKey }: { tokenKey: PolygonTokenKey
                 uptimes={uptimes}
                 fuel={fuel}
                 geodHistory={geodHistory}
+                geodReceipts={geodReceipts}
             />
         </DashboardLayout>
     );
