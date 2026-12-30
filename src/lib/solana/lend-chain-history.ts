@@ -72,7 +72,7 @@ async function lendPrograms(connection: Connection, knownSigs: string[]): Promis
     const learned = await memo(["lend-programs-v1", ...sigs], 30 * 24 * 3600, async () => {
         const sets: Set<string>[] = [];
         for (const s of sigs) {
-            const tx = await rpc(() => connection.getParsedTransaction(s, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }));
+            const tx = await rpc(() => connection.getParsedTransaction(s, { maxSupportedTransactionVersion: 1 as 0, commitment: "confirmed" }));
             if (!tx?.meta) throw new Error(`Tranzacția ${s} nu a putut fi citită de pe lanț`);
             sets.push(invokedPrograms(tx.meta.logMessages));
         }
@@ -93,7 +93,7 @@ export interface ChainLendTx {
 type Parsed = { lend: false } | ({ lend: true } & ChainLendTx);
 
 async function parseTx(connection: Connection, signature: string, wallet: string, programs: string[], atIso: string): Promise<Parsed> {
-    const tx = await rpc(() => connection.getParsedTransaction(signature, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }));
+    const tx = await rpc(() => connection.getParsedTransaction(signature, { maxSupportedTransactionVersion: 1 as 0, commitment: "confirmed" }));
     if (!tx?.meta) throw new Error(`Tranzacția ${signature} nu a putut fi citită`);
     const meta = tx.meta;
     if (meta.err) return { lend: false };

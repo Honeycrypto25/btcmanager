@@ -8,6 +8,9 @@ import { classifyReceipt, GEOD_RECEIPTS_SINCE, type GeodReceiptRow } from "./rec
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const PAGE = 100;
+// Solana has a newer transaction format (version 1): without asking for it, the RPC node refuses to return such transactions.
+// The library's types only know version 0 so far.
+const PARSED_OPTS = { maxSupportedTransactionVersion: 1 as 0, commitment: "confirmed" as const };
 
 /**
  * Reads the new transactions of the bot wallet's GEOD account from the chain and stores what each one brought in.
@@ -38,7 +41,10 @@ export async function syncGeodReceipts(userId: string): Promise<void> {
         // oldest first, so an interrupted read continues where it stopped
         for (const s of todo.reverse()) {
             if (Date.now() > deadline) return;
-            const tx = await connection.getParsedTransaction(s.signature as never, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
+            const tx = await connection.getParsedTransaction(s.signature as never, PARSED_OPTS).catch((e) => {
+                console.warn("[geod-receipts] could not read", s.signature, (e as Error).message);
+                return null; // one unreadable transaction must not hide the others
+            });
             if (!tx?.meta) continue; // not readable yet: try again next time
             const meta = tx.meta;
             const geod = (list: typeof meta.preTokenBalances) => {
