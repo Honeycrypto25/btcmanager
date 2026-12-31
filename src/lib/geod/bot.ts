@@ -2,7 +2,7 @@ import "server-only";
 import { Connection } from "@solana/web3.js";
 import { db } from "@/lib/db";
 import type { PolygonTokenSettings, PolygonTokenLot } from "@prisma/client";
-import { createTriggerBuyOrder, executeSwap, getActiveTriggerOrders, getHistoricalTriggerOrder, getSwapQuote, getTokenPriceUsd, SwapExpiredError } from "@/lib/solana/jupiter";
+import { createTriggerBuyOrder, executeSwap, getActiveTriggerOrders, getHistoricalTriggerOrder, getSwapQuote, getTokenPriceUsd, isSlippageError, SwapExpiredError } from "@/lib/solana/jupiter";
 import { getRpcUrl, getSplTokenBalance, getUsdcBalance } from "@/lib/solana/wallet";
 import { USDC_DECIMALS, USDC_MINT } from "@/lib/solana/constants";
 import { prepareLendDeposit, sendPreparedDeposit } from "@/lib/solana/lend-deposit";
@@ -90,8 +90,7 @@ async function buyCbbtc(usdc: number, keypair: Parameters<typeof executeSwap>[1]
             const { signature } = await executeSwap(quote, keypair, { fixedSlippage: true });
             return { quote, signature };
         } catch (err) {
-            const slipped = /"Custom":"?6001\b|custom program error: 0x1771\b/.test(err instanceof Error ? err.message : String(err));
-            const retry = err instanceof SwapExpiredError ? ++expired <= 1 : slipped;
+            const retry = err instanceof SwapExpiredError ? ++expired <= 1 : isSlippageError(err);
             if (attempt >= 3 || !retry) throw err;
         }
     }
@@ -188,7 +187,6 @@ async function depositCbbtc(depositId: string): Promise<void> {
 }
 
 /** Jupiter's "price moved past the slippage limit" (6001 / 0x1771). The swap did not happen, so it is safe to try again. */
-const isSlippageError = (e: unknown) => /"Custom":"?6001\b|custom program error: 0x1771\b/.test(e instanceof Error ? e.message : String(e));
 const SELL_ATTEMPTS = 3;
 
 /**

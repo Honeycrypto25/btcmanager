@@ -7,7 +7,7 @@ import { runSolanaSweepForUser } from "./sweep";
 import {
 createTriggerSellOrder,
 executeSwap,
-SwapExpiredError,
+SwapExpiredError, isSlippageError,
 getActiveTriggerOrders,
 getHistoricalTriggerOrder,getSwapQuote
 } from "./jupiter";
@@ -279,9 +279,9 @@ export async function runSolanaDcaForUser(userId: string, opts: { force?: boolea
         if (usdcBalance !== null && usdcBalance < buyAmountUsd) {
             return { userId, action: "skipped", reason: `USDC insuficient: $${usdcBalance.toFixed(2)} în portofel, e nevoie de $${buyAmountUsd.toFixed(2)}` };
         }
-        // Up to 3 attempts, each with a fresh quote. A retry only happens after
-        // the previous tx definitively expired without landing (SwapExpiredError),
-        // so a double buy is not possible.
+        // Up to 3 attempts, each with a fresh quote. A retry only happens when the previous
+        // one certainly bought nothing: the tx expired without landing, or it was refused
+        // because the price moved past the slippage set in the bot — so no double buy.
         let quote!: Awaited<ReturnType<typeof getSwapQuote>>;
         let buyTxSignature = "";
         let feeLamports = 0;
@@ -293,10 +293,10 @@ export async function runSolanaDcaForUser(userId: string, opts: { force?: boolea
                 slippageBps: settings.slippageBps,
             });
             try {
-                ({ signature: buyTxSignature, feeLamports } = await executeSwap(quote, keypair));
+                ({ signature: buyTxSignature, feeLamports } = await executeSwap(quote, keypair, { fixedSlippage: true }));
                 break;
             } catch (e) {
-                if (!(e instanceof SwapExpiredError) || attempt === 3) throw e;
+                if (!(e instanceof SwapExpiredError || isSlippageError(e)) || attempt === 3) throw e;
             }
         }
 

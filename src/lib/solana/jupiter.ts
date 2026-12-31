@@ -127,6 +127,9 @@ export class SwapExpiredError extends Error {
  * a SwapExpiredError is thrown, so callers can safely retry.
  */
 /** `fixedSlippage` keeps the quote's own slippageBps; by default Jupiter picks the tolerance itself. */
+/** The swap was refused on-chain because the price moved past the allowed slippage: nothing was traded. */
+export const isSlippageError = (e: unknown) => /"Custom":"?6001\b|custom program error: 0x1771\b/.test(e instanceof Error ? e.message : String(e));
+
 export async function executeSwap(quoteResponse: QuoteResponse, keypair: Keypair, opts: { fixedSlippage?: boolean } = {}): Promise<{ signature: string; feeLamports: number }> {
     const { swapTransaction, lastValidBlockHeight: jupLastValid } = await jupiterFetch<SwapTxResponse>(`${JUPITER_API_BASE}/swap/v1/swap`, {
         method: "POST",
