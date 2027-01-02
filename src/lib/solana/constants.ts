@@ -23,3 +23,9 @@ export const MIN_TRIGGER_V2_TARGET_USD = 10.3;
 export const EVA_V2_SELL_SLIPPAGE_BPS = 600;
 /** V2 orders need an expiry; V1 had none. */
 export const TRIGGER_V2_ORDER_TTL_DAYS = 180;
+
+// SOL that always stays untouched in the bot wallet while a ladder plan is active, for network fees and account rent
+// (LADDER_MIN_SOL_RESERVE overrides). Below it the plan sends an alert.
+export const LADDER_SOL_RESERVE = Number(process.env.LADDER_MIN_SOL_RESERVE) > 0 ? Number(process.env.LADDER_MIN_SOL_RESERVE) : 0.2;
+// Kept on top of it by the monthly sweep, so the fees paid afterwards do not trigger the alert at once.
+export const LADDER_SOL_MARGIN = 0.05;

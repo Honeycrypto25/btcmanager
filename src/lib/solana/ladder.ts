@@ -4,7 +4,7 @@ import { Connection, type PublicKey } from "@solana/web3.js";
 import { db } from "@/lib/db";
 import { loadBotKeypair, getRpcUrl, getUsdcBalance } from "./wallet";
 import { cancelTriggerV1Order, createTriggerBuyOrder, getActiveTriggerOrders, getHistoricalTriggerOrder, getSolPriceUsd } from "./jupiter";
-import { SOL_DECIMALS, SOL_MINT, USDC_DECIMALS, USDC_MINT } from "./constants";
+import { LADDER_SOL_RESERVE, SOL_DECIMALS, SOL_MINT, USDC_DECIMALS, USDC_MINT } from "./constants";
 import { listSweepLendPositions, prepareLendDeposit, sendPreparedDeposit } from "./lend-deposit";
 import { computeLadder, LADDER_MIN_ORDER_USD, parseZones } from "./ladder-levels";
 import { sendLadderAlert } from "@/lib/email/ladder-alert";
@@ -21,7 +21,7 @@ const fromRaw = (raw: string, decimals: number) => Number(raw) / 10 ** decimals;
 const MAX_OPS_PER_RUN = 30; // place/cancel calls per run (all plans together), to stay inside the time limit
 const KEEP_TOLERANCE = 0.15; // an order whose amount is within 15% of the new target is left alone
 // SOL that always stays untouched in the bot wallet for network fees and account rent (LADDER_MIN_SOL_RESERVE overrides).
-const MIN_SOL_FOR_FEES = Number(process.env.LADDER_MIN_SOL_RESERVE) > 0 ? Number(process.env.LADDER_MIN_SOL_RESERVE) : 0.2;
+const MIN_SOL_FOR_FEES = LADDER_SOL_RESERVE;
 const ALERT_AFTER_ATTEMPTS = 3; // a deposit that failed this many times in a row sends an email
 const MIN_DEPOSIT_SOL = 0.1; // deposits are rounded DOWN to 1 decimal
 

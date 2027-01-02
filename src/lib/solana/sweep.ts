@@ -1,4 +1,5 @@
 import "server-only";
+import { LADDER_SOL_MARGIN, LADDER_SOL_RESERVE } from "./constants";
 import { Connection, PublicKey, SystemProgram } from "@solana/web3.js";
 import { signSendAndConfirm } from "./tx";
 import { db } from "@/lib/db";
@@ -110,7 +111,9 @@ export async function runSolanaSweepForUser(userId: string, force = false, opts:
             })
         )._sum.solReceived ?? 0
     );
-    const minBalance = Number(settings.sweepMinBalanceSol);
+    // With an active ladder plan the sweep never goes below the plan's reserve, whatever the setting says.
+    const activePlans = await db.solanaLadderPlan.count({ where: { userId, status: "ACTIVE" } });
+    const minBalance = Math.max(Number(settings.sweepMinBalanceSol), activePlans > 0 ? LADDER_SOL_RESERVE + LADDER_SOL_MARGIN : 0);
     const excess = balanceSol - minBalance - ladderHold;
     // Floor to 2 decimals — never round up, so the wallet never dips below minBalance.
     const excessFloored = Math.floor(excess * 100 + 1e-6) / 100; // + 1e-6: 0.12 − 0.1 is 0.0199999… in floating point, not 0.02
